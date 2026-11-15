@@ -83,6 +83,7 @@ export type HostBooking = {
   computedStatus: ComputedStatus;
   createdAt: string;
   slotLabel: string | null;
+  isCreatedByAdmin: boolean;
 }
 
 export type PagedResult<T> = {
