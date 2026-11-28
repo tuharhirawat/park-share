@@ -28,6 +28,14 @@ public partial class booking
 
     public DateTime updated_at { get; set; }
 
+    public Guid? cancelled_by { get; set; }
+
+    public DateTime? cancelled_at { get; set; }
+
+    public string? cancellation_reason { get; set; }
+    
+    public bool is_cancelled_by_admin { get; set; }
+
     public DateOnly? booking_date { get; set; }
 
     public TimeOnly? start_time { get; set; }

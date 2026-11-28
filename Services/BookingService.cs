@@ -63,7 +63,10 @@ namespace ParkMitra_BE.Services
             };
         }
 
-        public async Task<CreateBookingResultDto> CreateBookingAsync(Guid userId, CreateBookingRequestDto dto)
+        public async Task<CreateBookingResultDto> CreateBookingAsync(
+            Guid userId,
+            CreateBookingRequestDto dto,
+            bool isCreatedByAdmin = false)
         {
             var space = await _context.parking_spaces
                 .Include(s => s.city)
@@ -111,18 +114,7 @@ namespace ParkMitra_BE.Services
                 return new CreateBookingResultDto { Success = false, ErrorCode = "SLOT_CONFLICT", Message = "This slot was just booked. Please choose another." };
             }
 
-            decimal basePrice;
-
-            var isToday = IsTodayInTimezone(dto.BookingDate, space.timezone);
-
-            if (dto.IsFullDay && !IsTodayInTimezone(dto.BookingDate, space.timezone))
-            {
-                basePrice = space.price_per_day ?? Math.Round(space.price_per_hour * 24m, MidpointRounding.AwayFromZero);
-            }
-            else
-            {
-                basePrice = Math.Round(space.price_per_hour * durationMinutes / 60m, MidpointRounding.AwayFromZero);
-            }
+            var basePrice = CalculateBasePrice(space, dto.BookingDate, durationMinutes, dto.IsFullDay);
 
             var pricing = _pricingService.Calculate(basePrice);
             var bookingId = Guid.NewGuid();
@@ -140,7 +132,7 @@ namespace ParkMitra_BE.Services
                 total_price = pricing.TotalPayable,
                 status = BookingStatus.Pending,
                 created_at = DateTime.UtcNow,
-                is_created_by_admin = false,
+                is_created_by_admin = isCreatedByAdmin,
                 updated_at = DateTime.UtcNow,
                 booking_date = dto.BookingDate,
                 start_time = dto.StartTime,
@@ -659,6 +651,9 @@ namespace ParkMitra_BE.Services
                 return new ApiResponseDto { Success = false, Message = "Booking not found." };
 
             bookingEntity.status = BookingStatus.Cancelled;
+            bookingEntity.cancelled_at = DateTime.UtcNow;
+            bookingEntity.cancelled_by = userId;
+            bookingEntity.is_cancelled_by_admin = false;
             bookingEntity.updated_at = DateTime.UtcNow;
 
             await _context.SaveChangesAsync();
@@ -882,6 +877,17 @@ namespace ParkMitra_BE.Services
             {
                 return date == DateOnly.FromDateTime(DateTime.UtcNow);
             }
+        }
+
+        public decimal CalculateBasePrice(parking_space space, DateOnly bookingDate, int durationMinutes, bool isFullDay)
+        {
+            if (isFullDay && !IsTodayInTimezone(bookingDate, space.timezone))
+            {
+                return space.price_per_day
+                    ?? Math.Round(space.price_per_hour * 24m, MidpointRounding.AwayFromZero);
+            }
+
+            return Math.Round(space.price_per_hour * durationMinutes / 60m, MidpointRounding.AwayFromZero);
         }
     }
 }
