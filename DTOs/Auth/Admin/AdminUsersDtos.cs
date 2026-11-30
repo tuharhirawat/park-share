@@ -48,7 +48,6 @@ public class AdminUsersQueryDto
     public string SortBy { get; set; } = "joinedDate"; 
     public string SortOrder { get; set; } = "desc";
     public int Page { get; set; } = 1;
-    public int Limit { get; set; } = 10;
 }
 
 public class UpdateUserStatusRequestDto

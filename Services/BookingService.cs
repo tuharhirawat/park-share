@@ -8,6 +8,7 @@ using ParkMitra_BE.Enums;
 using ParkMitra_BE.Helpers;
 using ParkMitra_BE.Mappers;
 using ParkMitra_BE.Models;
+using ParkMitra_BE.Repositories;
 
 namespace ParkMitra_BE.Services
 {
@@ -16,51 +17,29 @@ namespace ParkMitra_BE.Services
         private readonly ApplicationDbContext _context;
         private readonly string _paymentGateway;
         private readonly PricingService _pricingService;
+        private readonly CurrentTimeZoneValidator _currentTznValidator;
+        private readonly BookingRepository _bookingRepository;
 
         public BookingService(
             ApplicationDbContext context,
             IConfiguration configuration,
-            PricingService pricingService)
+            PricingService pricingService,
+            CurrentTimeZoneValidator currentTznValidator,
+            BookingRepository bookingRepository)
         {
             _context = context;
             _paymentGateway =
                 configuration["PaymentGateway:Name"]
                 ?? throw new InvalidOperationException("PaymentGateway Name is not configured.");
             _pricingService = pricingService;
+            _currentTznValidator = currentTznValidator;
+            _bookingRepository = bookingRepository;
         }
 
         public async Task<SpaceBookingAvailabilityDto> GetSpaceBookingAvailabilityAsync(
             Guid spaceId, DateOnly date, TimeOnly startTime, TimeOnly endTime, Guid? excludeBookingId = null)
-        {
-            var vehicleQuery = _context.bookings
-                .Where(b => b.booking_date == date
-                    && (b.status == BookingStatus.Pending || b.status == BookingStatus.Confirmed)
-                    && b.start_time < endTime
-                    && b.end_time > startTime
-                    && b.vehicle_id != null);
-
-            var slotQuery = _context.bookings
-                .Where(b => b.space_id == spaceId
-                    && b.booking_date == date
-                    && (b.status == BookingStatus.Pending || b.status == BookingStatus.Confirmed)
-                    && b.start_time < endTime
-                    && b.end_time > startTime
-                    && b.slot_id != null);
-
-            if (excludeBookingId.HasValue)
-            {
-                vehicleQuery = vehicleQuery.Where(b => b.id != excludeBookingId.Value);
-                slotQuery = slotQuery.Where(b => b.id != excludeBookingId.Value);
-            }
-
-            var bookedVehicleIds = await vehicleQuery.Select(b => b.vehicle_id!.Value).Distinct().ToListAsync();
-            var bookedSlotIds = await slotQuery.Select(b => b.slot_id!.Value).Distinct().ToListAsync();
-
-            return new SpaceBookingAvailabilityDto
-            {
-                BookedVehicleIds = bookedVehicleIds,
-                BookedSlotIds = bookedSlotIds
-            };
+        { 
+           return await _bookingRepository.GetAvailableSpacesForBookingAsync(spaceId, date, startTime, endTime, excludeBookingId);
         }
 
         public async Task<CreateBookingResultDto> CreateBookingAsync(
@@ -81,7 +60,7 @@ namespace ParkMitra_BE.Services
                 };
             }
 
-            var today = IsTodayInTimezone(dto.BookingDate, space.timezone); 
+            var today = _currentTznValidator.IsTodayInTimezone(dto.BookingDate, space.timezone); 
 
             if (space == null || !space.available || space.listing_status != "approved")
             {
@@ -102,8 +81,7 @@ namespace ParkMitra_BE.Services
 
             var durationMinutes = (int)(dto.EndTime.ToTimeSpan() - dto.StartTime.ToTimeSpan()).TotalMinutes;
 
-            var availability = await GetSpaceBookingAvailabilityAsync(dto.SpaceId, dto.BookingDate, dto.StartTime, dto.EndTime);
-
+            var availability = await _bookingRepository.GetAvailableSpacesForBookingAsync(dto.SpaceId, dto.BookingDate, dto.StartTime, dto.EndTime);
             if (availability.BookedVehicleIds.Contains(dto.VehicleId))
             {
                 return new CreateBookingResultDto { Success = false, ErrorCode = "VEHICLE_CONFLICT", Message = "This vehicle already has a booking in this time range." };
@@ -114,69 +92,19 @@ namespace ParkMitra_BE.Services
                 return new CreateBookingResultDto { Success = false, ErrorCode = "SLOT_CONFLICT", Message = "This slot was just booked. Please choose another." };
             }
 
-            var basePrice = CalculateBasePrice(space, dto.BookingDate, durationMinutes, dto.IsFullDay);
-
+            var basePrice = _pricingService.CalculateBasePrice(space, dto.BookingDate, durationMinutes, dto.IsFullDay);
             var pricing = _pricingService.Calculate(basePrice);
-            var bookingId = Guid.NewGuid();
 
-            await using var transaction = await _context.Database.BeginTransactionAsync();
+            var (newBooking, newPayment) = BookingMapper.MapCreateBooking(
+                userId, space, dto, durationMinutes, pricing, _paymentGateway, isCreatedByAdmin);
 
-            _context.bookings.Add(new booking
-            {
-                id = bookingId,
-                user_id = userId,
-                space_id = space.id,
-                space_title = space.title,
-                space_address = space.address,
-                space_city = space.city.name,
-                total_price = pricing.TotalPayable,
-                status = BookingStatus.Pending,
-                created_at = DateTime.UtcNow,
-                is_created_by_admin = isCreatedByAdmin,
-                updated_at = DateTime.UtcNow,
-                booking_date = dto.BookingDate,
-                start_time = dto.StartTime,
-                end_time = dto.EndTime,
-                vehicle_type = dto.VehicleType,
-                vehicle_id = dto.VehicleId,
-                slot_id = dto.SlotId,
-                original_duration_minutes = durationMinutes,
-                has_used_free_extension = false,
-                free_extension_minutes_used = 0,
-                duration_minutes = durationMinutes
-            });
-
-            var paymentId = Guid.NewGuid();
-
-            _context.payments.Add(new payment
-            {
-                id = paymentId,
-                booking_id = bookingId,
-                user_id = userId,
-                amount = pricing.TotalPayable,
-                currency = "INR",
-                status = PaymentStatus.Pending,
-                payment_type = "booking",
-                base_price = pricing.BasePrice,
-                host_payout = pricing.HostPayout,
-                host_commission = pricing.HostCommission,
-                platform_fee = pricing.ServiceFee,
-                gst_amount = pricing.Gst,
-                total_payable = pricing.TotalPayable,
-                pricing_version = pricing.Version,
-                payment_stage = "initiated",
-                gateway_name = _paymentGateway,
-                created_at = DateTime.UtcNow
-            });
-
-            await _context.SaveChangesAsync();
-            await transaction.CommitAsync();
+            await _bookingRepository.AddBookingWithPaymentAsync(newBooking, newPayment);
 
             return new CreateBookingResultDto
             {
                 Success = true,
-                BookingId = bookingId,
-                PaymentId = paymentId,
+                BookingId = newBooking.id,
+                PaymentId = newPayment.id,
                 TotalPayable = pricing.TotalPayable
             };
         }
@@ -219,7 +147,6 @@ namespace ParkMitra_BE.Services
                         return computedStatus == ComputedBookingStatus.Cancelled;
                     }
 
-                    // History → All
                     return computedStatus == ComputedBookingStatus.Completed || computedStatus == ComputedBookingStatus.Cancelled;
                 })
                 .ToList();
@@ -597,10 +524,10 @@ namespace ParkMitra_BE.Services
         }
 
         public async Task<BookingStatusCountsDto> GetBookingsCountBySpaceIdAsync(
-    Guid userId,
-    Guid spaceId,
-    DateOnly? fromDate,
-    DateOnly? toDate)
+            Guid userId,
+            Guid spaceId,
+            DateOnly? fromDate,
+            DateOnly? toDate)
         {
             var space = await _context.parking_spaces
                 .FirstOrDefaultAsync(s => s.id == spaceId && s.user_id == userId);
@@ -736,13 +663,8 @@ namespace ParkMitra_BE.Services
                     throw new InvalidOperationException("Cannot reschedule to a past time.");
             }
 
-            var availability =
-                await GetSpaceBookingAvailabilityAsync(
-                    booking.space_id,
-                    dto.BookingDate,
-                    dto.StartTime,
-                    dto.EndTime,
-                    booking.id);
+            var availability = await _bookingRepository.GetAvailableSpacesForBookingAsync(
+                booking.space_id, dto.BookingDate, dto.StartTime, dto.EndTime, booking.id);
 
             if (booking.vehicle_id.HasValue &&
                 availability.BookedVehicleIds.Contains(booking.vehicle_id.Value))
@@ -863,31 +785,6 @@ namespace ParkMitra_BE.Services
             await _context.SaveChangesAsync();
 
             return paymentId;
-        }
-
-        private static bool IsTodayInTimezone(DateOnly date, string timezoneId)
-        {
-            try
-            {
-                var tz = TimeZoneInfo.FindSystemTimeZoneById(timezoneId);
-                var nowLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
-                return DateOnly.FromDateTime(nowLocal) == date;
-            }
-            catch
-            {
-                return date == DateOnly.FromDateTime(DateTime.UtcNow);
-            }
-        }
-
-        public decimal CalculateBasePrice(parking_space space, DateOnly bookingDate, int durationMinutes, bool isFullDay)
-        {
-            if (isFullDay && !IsTodayInTimezone(bookingDate, space.timezone))
-            {
-                return space.price_per_day
-                    ?? Math.Round(space.price_per_hour * 24m, MidpointRounding.AwayFromZero);
-            }
-
-            return Math.Round(space.price_per_hour * durationMinutes / 60m, MidpointRounding.AwayFromZero);
         }
     }
 }

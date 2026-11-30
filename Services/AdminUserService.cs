@@ -58,15 +58,14 @@ public class AdminUserService
 
     public async Task<AdminUsersPageDto> GetAllUsersAsync(AdminUsersQueryDto f)
     {
-        var page = Math.Max(1, f.Page);
-        var limit = Math.Clamp(f.Limit, 1, 50);
+        var page = AdminPaging.NormalizePage(f.Page);
 
         var filtered = ApplyFilters(BaseRows(), f);
         var total = await filtered.CountAsync();
 
         var rows = await ApplySort(filtered, f)
-            .Skip((page - 1) * limit)
-            .Take(limit)
+            .Skip(AdminPaging.Skip(page))
+            .Take(AdminPaging.PageSize)
             .ToListAsync();
 
         var counts = await _context.profiles.AsNoTracking()
@@ -78,9 +77,9 @@ public class AdminUserService
         {
             Data = rows.Select(Map<AdminUserListItemDto>).ToList(),
             Page = page,
-            Limit = limit,
+            Limit = AdminPaging.PageSize,
             Total = total,
-            TotalPages = Math.Max(1, (int)Math.Ceiling(total / (double)limit)),
+            TotalPages = AdminPaging.TotalPages(total),
             Summary = new AdminUsersSummaryDto
             {
                 Total = counts.Sum(c => c.Count),

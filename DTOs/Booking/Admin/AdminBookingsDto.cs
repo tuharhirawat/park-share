@@ -36,7 +36,6 @@ public class AdminBookingsRequestDto
     public string SortBy { get; set; } = "startTime";
     public string SortOrder { get; set; } = "desc";
     public int Page { get; set; } = 1;
-    public int Limit { get; set; } = 10;
 }
 
 public class AdminBookingCountsDto
@@ -70,6 +69,7 @@ public class AdminBookingListItemDto
     public string? SlotLabel { get; set; }
     public decimal TotalAmount { get; set; }
     public DateTime CreatedAt { get; set; }
+    public bool IsCreatedByAdmin { get; set; }
 }
 
 public class AdminBookingPaymentDto
@@ -94,6 +94,10 @@ public class AdminBookingDetailDto : AdminBookingListItemDto
     public string? SpaceAddress { get; set; }
     public string? OwnerMobile { get; set; }
     public string? OwnerEmail { get; set; }
+    public DateTime? CancelledAt { get; set; }
+    public string? CancelledByName { get; set; }
+    public bool IsCancelledByAdmin { get; set; }
+    public string? CancellationReason { get; set; }
     public List<AdminBookingPaymentDto> Payments { get; set; } = new();
 }
 

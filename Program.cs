@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using ParkMitra_BE.Data;
 using ParkMitra_BE.Infrastructure.Clients;
 using ParkMitra_BE.Options;
+using ParkMitra_BE.Repositories;
 using ParkMitra_BE.Services;
 using ParkMitra_BE.Services.Auth;
 using System.Text.Json.Serialization;
@@ -50,6 +51,11 @@ public class Program
         builder.Services.AddScoped<AdminAuthorizationService>();
         builder.Services.AddScoped<AdminUserService>();
         builder.Services.AddScoped<AdminBookingService>();
+        builder.Services.AddScoped<AdminPaymentService>();
+
+        // Repositories
+        builder.Services.AddScoped<BookingRepository>();
+        builder.Services.AddScoped<PaymentRepository>();
 
         builder.Services.AddMemoryCache();
         builder.Services.AddSingleton<ICodeVerifierStore, MemoryCodeVerifierStore>();
