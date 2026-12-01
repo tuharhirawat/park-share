@@ -39,6 +39,12 @@ public partial class parking_space
 
     public bool available { get; set; }
 
+    public string? disabled_reason { get; set; }
+    
+    public Guid? disabled_by { get; set; }
+    
+    public DateTime? disabled_at { get; set; }
+
     public DateTime created_at { get; set; }
 
     public DateTime updated_at { get; set; }

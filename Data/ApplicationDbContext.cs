@@ -55,6 +55,10 @@ public partial class ApplicationDbContext : DbContext
 
     public virtual DbSet<state> states { get; set; }
 
+    public virtual DbSet<verification_checklist_item> verification_checklist_items { get; set; }
+
+    public virtual DbSet<parking_space_verification_item> parking_space_verification_items { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder
@@ -257,6 +261,9 @@ public partial class ApplicationDbContext : DbContext
             entity.Property(e => e.timezone).HasDefaultValueSql("'Asia/Kolkata'::text");
             entity.Property(e => e.updated_at).HasDefaultValueSql("now()");
             entity.Property(e => e.vehicle_types).HasDefaultValueSql("'{}'::text[]");
+            entity.Property(e => e.disabled_reason);
+            entity.Property(e => e.disabled_by);
+            entity.Property(e => e.disabled_at).HasColumnType("timestamp with time zone");
 
             entity.HasOne(d => d.city).WithMany(p => p.parking_spaces)
                 .HasForeignKey(d => d.city_id)
@@ -465,6 +472,45 @@ public partial class ApplicationDbContext : DbContext
             entity.Property(e => e.source).HasMaxLength(100);
             entity.Property(e => e.source_reference_code).HasMaxLength(100);
             entity.Property(e => e.updated_at).HasDefaultValueSql("now()");
+        });
+
+        modelBuilder.Entity<verification_checklist_item>(entity =>
+        {
+            entity.ToTable("verification_checklist_items");
+
+            entity.HasKey(e => e.id);
+
+            entity.Property(e => e.id).HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.label).IsRequired();
+            entity.Property(e => e.category).IsRequired();
+            entity.Property(e => e.is_mandatory).HasDefaultValue(true);
+            entity.Property(e => e.is_active).HasDefaultValue(true);
+            entity.Property(e => e.sort_order).HasDefaultValue(0);
+            entity.Property(e => e.created_at)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp with time zone");
+        });
+
+        modelBuilder.Entity<parking_space_verification_item>(entity =>
+        {
+            entity.ToTable("parking_space_verification_items");
+
+            entity.HasKey(e => new { e.space_id, e.item_id });
+
+            entity.Property(e => e.state).IsRequired();
+            entity.Property(e => e.verified_at)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp with time zone");
+
+            entity.HasOne<parking_space>()
+                .WithMany()
+                .HasForeignKey(e => e.space_id)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne<verification_checklist_item>()
+                .WithMany()
+                .HasForeignKey(e => e.item_id)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         OnModelCreatingPartial(modelBuilder);

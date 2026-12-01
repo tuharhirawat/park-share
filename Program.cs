@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using ParkMitra_BE.Data;
+using ParkMitra_BE.Helpers;
 using ParkMitra_BE.Infrastructure.Clients;
 using ParkMitra_BE.Options;
 using ParkMitra_BE.Repositories;
@@ -29,6 +30,8 @@ public class Program
         builder.Services.AddEndpointsApiExplorer();
         builder.Services.AddSwaggerGen();
 
+        builder.Services.AddScoped<CurrentTimeZoneValidator>();
+
         // Business Services
         builder.Services.AddScoped<AuthService>();
         builder.Services.AddScoped<ThirdPartyAuthService>();
@@ -52,6 +55,8 @@ public class Program
         builder.Services.AddScoped<AdminUserService>();
         builder.Services.AddScoped<AdminBookingService>();
         builder.Services.AddScoped<AdminPaymentService>();
+        builder.Services.AddScoped<AdminParkingSpaceService>();
+        builder.Services.AddScoped<AdminVerificationChecklistService>();
 
         // Repositories
         builder.Services.AddScoped<BookingRepository>();
