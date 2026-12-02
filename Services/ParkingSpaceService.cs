@@ -747,6 +747,31 @@ namespace ParkMitra_BE.Services
             };
         }
 
+        public async Task<ParkingSpaceStatsDto> GetActiveSpacesAndCitiesAsync()
+        {
+            var visibleSpaces = _context.parking_spaces
+                .AsNoTracking()
+                .Where(s =>
+                    s.available &&
+                    s.listing_status == "approved" &&
+                    _context.parking_slots.Any(slot =>
+                        slot.space_id == s.id &&
+                        slot.is_active));
+
+            var activeSpaces = await visibleSpaces.CountAsync();
+
+            var activeCities = await visibleSpaces
+                .Select(s => s.city_id)
+                .Distinct()
+                .CountAsync();
+
+            return new ParkingSpaceStatsDto
+            {
+                ActiveSpaces = activeSpaces,
+                ActiveCities = activeCities
+            };
+        }
+
         // Helper methods
 
         private static string ResolveTimezone(double lat, double lng)

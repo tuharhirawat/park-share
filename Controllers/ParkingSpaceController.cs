@@ -196,5 +196,12 @@ namespace ParkMitra_BE.Controllers
 
             return Ok(result);
         }
+
+        [HttpGet("stats")]
+        public async Task<IActionResult> GetStats()
+        {
+            var stats = await _parkingSpaceService.GetActiveSpacesAndCitiesAsync();
+            return Ok(stats);
+        }
     }
 }
