@@ -57,6 +57,7 @@ public class Program
         builder.Services.AddScoped<AdminPaymentService>();
         builder.Services.AddScoped<AdminParkingSpaceService>();
         builder.Services.AddScoped<AdminVerificationChecklistService>();
+        builder.Services.AddScoped<AdminReviewService>();
 
         // Repositories
         builder.Services.AddScoped<BookingRepository>();

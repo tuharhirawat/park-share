@@ -139,8 +139,7 @@ namespace ParkMitra_BE.Services
         }
 
         public async Task<HostSpaceReviewSummaryDto?> GetHostSpaceReviewSummaryBySpaceIdAsync(
-            Guid userId, 
-            Guid spaceId)
+            Guid userId, Guid spaceId)
         {
             var ownsSpace = await _context.parking_spaces.AnyAsync(s => s.id == spaceId && s.user_id == userId);
 
@@ -186,8 +185,7 @@ namespace ParkMitra_BE.Services
         }
 
         public async Task<List<MySpaceReviewDto>> GetMySpaceReviewsAsync(
-            Guid userId,
-            IEnumerable<Guid> spaceIds)
+            Guid userId, IEnumerable<Guid> spaceIds)
         {
             var ids = spaceIds.Distinct().ToList();
 
