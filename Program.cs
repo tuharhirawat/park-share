@@ -60,6 +60,7 @@ public class Program
         builder.Services.AddScoped<AdminVerificationChecklistService>();
         builder.Services.AddScoped<AdminReviewService>();
         builder.Services.AddScoped<AdminBannerService>();
+        builder.Services.AddScoped<AdminDashboardService>();
 
         // Repositories
         builder.Services.AddScoped<BookingRepository>();
