@@ -49,6 +49,7 @@ public class Program
         builder.Services.AddScoped<PaymentService>();
         builder.Services.AddScoped<PricingService>();
         builder.Services.AddScoped<LocationService>();
+        builder.Services.AddScoped<BannerService>();
 
         // Admin Services
         builder.Services.AddScoped<AdminAuthorizationService>();
@@ -58,6 +59,7 @@ public class Program
         builder.Services.AddScoped<AdminParkingSpaceService>();
         builder.Services.AddScoped<AdminVerificationChecklistService>();
         builder.Services.AddScoped<AdminReviewService>();
+        builder.Services.AddScoped<AdminBannerService>();
 
         // Repositories
         builder.Services.AddScoped<BookingRepository>();

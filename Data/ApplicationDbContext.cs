@@ -59,6 +59,8 @@ public partial class ApplicationDbContext : DbContext
 
     public virtual DbSet<parking_space_verification_item> parking_space_verification_items { get; set; }
 
+    public virtual DbSet<banner> banners { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder
@@ -511,6 +513,26 @@ public partial class ApplicationDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.item_id)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<banner>(entity =>
+        {
+            entity.HasKey(e => e.id).HasName("banners_pkey");
+
+            entity.HasIndex(e => new { e.is_active, e.start_date, e.end_date, e.display_order }, "ix_banners_public");
+
+            entity.Property(e => e.id).HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.title).IsRequired();
+            entity.Property(e => e.banner_type).HasDefaultValueSql("'offer'::text");
+            entity.Property(e => e.display_order).HasDefaultValue(0);
+            entity.Property(e => e.is_active).HasDefaultValue(true);
+
+            entity.Property(e => e.start_date).HasColumnType("timestamp with time zone");
+            entity.Property(e => e.end_date).HasColumnType("timestamp with time zone");
+            entity.Property(e => e.created_at)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp with time zone");
+            entity.Property(e => e.updated_at).HasColumnType("timestamp with time zone");
         });
 
         OnModelCreatingPartial(modelBuilder);
