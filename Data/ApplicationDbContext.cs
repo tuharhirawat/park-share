@@ -61,6 +61,10 @@ public partial class ApplicationDbContext : DbContext
 
     public virtual DbSet<banner> banners { get; set; }
 
+    public virtual DbSet<pricing_setting> pricing_settings { get; set; }
+
+    public virtual DbSet<company_setting> company_settings { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder
@@ -388,6 +392,7 @@ public partial class ApplicationDbContext : DbContext
             entity.HasKey(e => e.id).HasName("user_roles_pkey");
             entity.HasIndex(e => new { e.user_id, e.role }, "user_roles_user_id_role_key").IsUnique();
             entity.Property(e => e.id).HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.assigned_by);
             entity.Property(e => e.created_at).HasDefaultValueSql("now()");
             entity.Property(e => e.role).HasConversion(
                 v => v.ToString().ToLower(),
@@ -533,6 +538,55 @@ public partial class ApplicationDbContext : DbContext
                 .HasDefaultValueSql("now()")
                 .HasColumnType("timestamp with time zone");
             entity.Property(e => e.updated_at).HasColumnType("timestamp with time zone");
+        });
+
+        modelBuilder.Entity<pricing_setting>(entity =>
+        {
+            entity.ToTable("pricing_settings");
+
+            entity.HasKey(e => e.id);
+
+            entity.Property(e => e.id).ValueGeneratedOnAdd();
+            entity.Property(e => e.host_commission_percent)
+                .HasPrecision(5, 2);
+            entity.Property(e => e.service_fee_enabled)
+                .HasDefaultValue(false);
+            entity.Property(e => e.service_fee_percent)
+                .HasPrecision(5, 2)
+                .HasDefaultValue(0);
+            entity.Property(e => e.gst_enabled)
+                .HasDefaultValue(false);
+            entity.Property(e => e.gst_percent)
+                .HasPrecision(5, 2)
+                .HasDefaultValue(0);
+            entity.Property(e => e.reason).IsRequired();
+            entity.Property(e => e.changed_by);
+            entity.Property(e => e.changed_at)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp with time zone");
+        });
+
+        modelBuilder.Entity<company_setting>(entity =>
+        {
+            entity.ToTable("company_settings");
+
+            entity.HasKey(e => e.id);
+
+            entity.Property(e => e.id).ValueGeneratedNever();
+            entity.Property(e => e.legal_name).IsRequired();
+            entity.Property(e => e.cin).IsRequired();
+            entity.Property(e => e.gstin).IsRequired();
+            entity.Property(e => e.address).IsRequired();
+            entity.Property(e => e.state_name).IsRequired();
+            entity.Property(e => e.city_name).IsRequired();
+            entity.Property(e => e.pincode).IsRequired();
+            entity.Property(e => e.support_email).IsRequired();
+            entity.Property(e => e.support_phone).IsRequired();
+            entity.Property(e => e.website);
+            entity.Property(e => e.updated_by).IsRequired();
+            entity.Property(e => e.updated_at)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp with time zone");
         });
 
         OnModelCreatingPartial(modelBuilder);

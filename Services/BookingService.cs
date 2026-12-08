@@ -93,7 +93,7 @@ namespace ParkMitra_BE.Services
             }
 
             var basePrice = _pricingService.CalculateBasePrice(space, dto.BookingDate, durationMinutes, dto.IsFullDay);
-            var pricing = _pricingService.Calculate(basePrice);
+            var pricing = await _pricingService.CalculateAsync(basePrice);
 
             var (newBooking, newPayment) = BookingMapper.MapCreateBooking(
                 userId, space, dto, durationMinutes, pricing, _paymentGateway, isCreatedByAdmin);
@@ -713,7 +713,7 @@ namespace ParkMitra_BE.Services
                     Math.Max(0, parkingExtensionCost - graceDiscount);
             }
 
-            var pricing = _pricingService.Calculate(payableParkingExtensionCost);
+            var pricing = await _pricingService.CalculateAsync(payableParkingExtensionCost);
 
             decimal currentBookingTotal = booking.total_price;
 

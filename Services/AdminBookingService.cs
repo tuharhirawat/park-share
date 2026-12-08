@@ -335,7 +335,7 @@ namespace ParkMitra_BE.Services
             if (endTime <= startTime) return ("INVALID_DURATION", "End time must be after start time.", null);
 
             var minutes = (int)(endTime.ToTimeSpan() - startTime.ToTimeSpan()).TotalMinutes;
-            var pricing = _pricingService.Calculate(_pricingService.CalculateBasePrice(space, date, minutes, isFullDay));
+            var pricing = await _pricingService.CalculateAsync(_pricingService.CalculateBasePrice(space, date, minutes, isFullDay));
 
             return (null, null, new AdminPricePreviewDto
             {
@@ -393,7 +393,7 @@ namespace ParkMitra_BE.Services
             if (availability.BookedSlotIds.Contains(dto.SlotId.Value))
                 return ("SLOT_CONFLICT", "This slot was just booked. Please choose another.", null);
 
-            var pricing = _pricingService.Calculate(
+            var pricing = await _pricingService.CalculateAsync(
                 _pricingService.CalculateBasePrice(space, dto.BookingDate, minutes, dto.IsFullDay));
 
             var (newBooking, newPayment) = BookingMapper.MapCreateBooking(

@@ -12,5 +12,7 @@ public partial class user_role
 
     public UserRoles role { get; set; }
 
+    public Guid? assigned_by { get; set; }
+
     public DateTime created_at { get; set; }
 }

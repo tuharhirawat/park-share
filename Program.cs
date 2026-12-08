@@ -61,10 +61,15 @@ public class Program
         builder.Services.AddScoped<AdminReviewService>();
         builder.Services.AddScoped<AdminBannerService>();
         builder.Services.AddScoped<AdminDashboardService>();
+        builder.Services.AddScoped<AdminSettingsService>();
+        builder.Services.AddScoped<AdminTeamService>();
+        builder.Services.AddScoped<AdminProfileService>();
 
         // Repositories
         builder.Services.AddScoped<BookingRepository>();
         builder.Services.AddScoped<PaymentRepository>();
+        builder.Services.AddScoped<PricingSettingsRepository>();
+        builder.Services.AddScoped<LocationRepository>();
 
         builder.Services.AddMemoryCache();
         builder.Services.AddSingleton<ICodeVerifierStore, MemoryCodeVerifierStore>();

@@ -1,33 +1,35 @@
-﻿using Microsoft.Extensions.Options;
-using ParkMitra_BE.DTOs.Payment;
+﻿using ParkMitra_BE.DTOs.Payment;
 using ParkMitra_BE.Models;
-using ParkMitra_BE.Options;
 using ParkMitra_BE.Helpers;
+using ParkMitra_BE.Repositories;
 
 namespace ParkMitra_BE.Services
 {
     public class PricingService
     {
-        private readonly PricingOptions _pricing;
+        private readonly PricingSettingsRepository _settings;
         private readonly CurrentTimeZoneValidator _currentTznValidator;
 
-        public PricingService(IOptions<PricingOptions> options, CurrentTimeZoneValidator currentTznValidator)
+        public PricingService(PricingSettingsRepository settings, CurrentTimeZoneValidator currentTznValidator)
         {
-            _pricing = options.Value;
+            _settings = settings;
             _currentTznValidator = currentTznValidator;
         }
 
-        public PricingResultDto Calculate(decimal basePrice)
+        public async Task<PricingResultDto> CalculateAsync(decimal basePrice)
         {
-            var serviceFee = _pricing.ServiceFeeEnabled
-                ? Math.Round(basePrice * _pricing.ServiceFeePercent / 100m, MidpointRounding.AwayFromZero)
+            var p = await _settings.GetCurrentAsync()
+                ?? throw new InvalidDataException("pricing_settings is empty. Update the pricing details in Database");
+
+            var serviceFee = p.service_fee_enabled
+                ? Math.Round(basePrice * p.service_fee_percent / 100m, MidpointRounding.AwayFromZero)
                 : 0m;
 
-            var gst = _pricing.GstEnabled
-                ? Math.Round(serviceFee * _pricing.GstPercent / 100m, MidpointRounding.AwayFromZero)
+            var gst = p.gst_enabled
+                ? Math.Round(serviceFee * p.gst_percent / 100m, MidpointRounding.AwayFromZero)
                 : 0m;
 
-            var hostCommission = Math.Round(basePrice * _pricing.HostCommissionPercent / 100m, MidpointRounding.AwayFromZero);
+            var hostCommission = Math.Round(basePrice * p.host_commission_percent / 100m, MidpointRounding.AwayFromZero);
 
             return new PricingResultDto
             {
@@ -37,7 +39,7 @@ namespace ParkMitra_BE.Services
                 HostCommission = hostCommission,
                 HostPayout = basePrice - hostCommission,
                 TotalPayable = basePrice + serviceFee + gst,
-                Version = _pricing.Version
+                Version = "s" + p.id
             };
         }
 

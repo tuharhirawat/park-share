@@ -9,7 +9,7 @@ public class AdminAuthorizationService
 {
     // Highest authority first. If a user has several admin roles, the first match wins.
     // Adjust the order of the lower roles if your org chart differs.
-    private static readonly UserRoles[] AdminRolePriority =
+    public static readonly UserRoles[] AdminRolePriority =
     {
         UserRoles.SuperAdmin,
         UserRoles.Admin,
