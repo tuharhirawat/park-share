@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using ParkMitra_BE.Data;
 using ParkMitra_BE.Helpers;
 using ParkMitra_BE.Infrastructure.Clients;
-using ParkMitra_BE.Options;
 using ParkMitra_BE.Repositories;
 using ParkMitra_BE.Services;
 using ParkMitra_BE.Services.Auth;
@@ -61,10 +60,15 @@ public class Program
         builder.Services.AddScoped<AdminReviewService>();
         builder.Services.AddScoped<AdminBannerService>();
         builder.Services.AddScoped<AdminDashboardService>();
+        builder.Services.AddScoped<AdminSettingsService>();
+        builder.Services.AddScoped<AdminTeamService>();
+        builder.Services.AddScoped<AdminProfileService>();
 
         // Repositories
         builder.Services.AddScoped<BookingRepository>();
         builder.Services.AddScoped<PaymentRepository>();
+        builder.Services.AddScoped<PricingSettingsRepository>();
+        builder.Services.AddScoped<LocationRepository>();
 
         builder.Services.AddMemoryCache();
         builder.Services.AddSingleton<ICodeVerifierStore, MemoryCodeVerifierStore>();
@@ -73,9 +77,6 @@ public class Program
         builder.Services.AddScoped<IAuthProviderClient, SupabaseAuthClient>();
         builder.Services.AddScoped<IStorageClient, SupabaseStorageClient>();
         builder.Services.AddScoped<IPaymentGatewayClient, RazorpayClient>();
-
-        // Options
-        builder.Services.Configure<PricingOptions>(builder.Configuration.GetSection("Pricing"));
 
         // Http Clients
         builder.Services.AddHttpClient();
