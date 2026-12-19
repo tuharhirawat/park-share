@@ -14,25 +14,24 @@ namespace ParkMitra_BE.Services
 {
     public class BookingService
     {
+        private sealed record MyBookingRow(booking Booking, ComputedBookingStatus Status);
+        private sealed record RefundInfo(decimal Amount, RefundStatus Status);
+
         private readonly ApplicationDbContext _context;
         private readonly string _paymentGateway;
-        private readonly PricingService _pricingService;
-        private readonly CurrentTimeZoneValidator _currentTznValidator;
+        private readonly PricingSettingsRepository _pricingSettings;
         private readonly BookingRepository _bookingRepository;
 
         public BookingService(
             ApplicationDbContext context,
             IConfiguration configuration,
-            PricingService pricingService,
-            CurrentTimeZoneValidator currentTznValidator,
+            PricingSettingsRepository pricingSettings,
             BookingRepository bookingRepository)
         {
             _context = context;
-            _paymentGateway =
-                configuration["PaymentGateway:Name"]
+            _paymentGateway = configuration["PaymentGateway:Name"]
                 ?? throw new InvalidOperationException("PaymentGateway Name is not configured.");
-            _pricingService = pricingService;
-            _currentTznValidator = currentTznValidator;
+            _pricingSettings = pricingSettings;
             _bookingRepository = bookingRepository;
         }
 
@@ -60,13 +59,6 @@ namespace ParkMitra_BE.Services
                 };
             }
 
-            var today = _currentTznValidator.IsTodayInTimezone(dto.BookingDate, space.timezone); 
-
-            if (space == null || !space.available || space.listing_status != "approved")
-            {
-                return new CreateBookingResultDto { Success = false, Message = "This space is not available for booking." };
-            }
-
             var vehicle = await _context.vehicles.FirstOrDefaultAsync(v => v.id == dto.VehicleId && v.user_id == userId);
 
             if (vehicle == null)
@@ -92,8 +84,9 @@ namespace ParkMitra_BE.Services
                 return new CreateBookingResultDto { Success = false, ErrorCode = "SLOT_CONFLICT", Message = "This slot was just booked. Please choose another." };
             }
 
-            var basePrice = _pricingService.CalculateBasePrice(space, dto.BookingDate, durationMinutes, dto.IsFullDay);
-            var pricing = await _pricingService.CalculateAsync(basePrice);
+            var rates = await _pricingSettings.GetCurrentAsync() ?? throw new InvalidDataException("pricing is not configured. Please add the details ");
+            var basePrice = PricingCalculator.CalculateBasePrice(space, dto.BookingDate, durationMinutes, dto.IsFullDay);
+            var pricing = PricingCalculator.Calculate(rates, basePrice);
 
             var (newBooking, newPayment) = BookingMapper.MapCreateBooking(
                 userId, space, dto, durationMinutes, pricing, _paymentGateway, isCreatedByAdmin);
@@ -109,57 +102,88 @@ namespace ParkMitra_BE.Services
             };
         }
 
-        public async Task<PagedResultDto<MySpaceBookingsDto>> GetMyBookingsAsync(
-            Guid userId,
-            string tab,
-            string historyFilter,
-            int page,
-            int pageSize)
+        public async Task<PagedResultDto<MySpaceBookingsDto>> GetMyBookingsAsync(Guid userId, MyBookingsQueryDto q)
         {
-            page = Math.Max(1, page);
-            pageSize = Math.Clamp(pageSize, 1, 50);
+            var page = Math.Max(1, q.Page);
+            var pageSize = Math.Clamp(q.PageSize, 1, 50);
 
-            var bookings = await _context.bookings
-                .Where(b => b.user_id == userId)
-                .Where(b => b.status == BookingStatus.Confirmed || b.status == BookingStatus.Cancelled)
-                .Include(b => b.space)
-                .Include(b => b.vehicle)
-                .OrderByDescending(b => b.created_at)
-                .ToListAsync();
+            var query = _context.bookings.AsNoTracking()
+                .Where(b => b.user_id == userId &&
+                            (b.status == BookingStatus.Confirmed || b.status == BookingStatus.Cancelled));
 
-            var matchingBookings = bookings
-                .Where(b =>
-                {
-                    var computedStatus = BookingStatusCalculator.Compute(b, b.space?.timezone);
-
-                    if (tab.Equals("active", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return computedStatus == ComputedBookingStatus.Active || computedStatus == ComputedBookingStatus.Upcoming;
-                    }
-
-                    if (historyFilter.Equals("completed", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return computedStatus == ComputedBookingStatus.Completed;
-                    }
-
-                    if (historyFilter.Equals("cancelled", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return computedStatus == ComputedBookingStatus.Cancelled;
-                    }
-
-                    return computedStatus == ComputedBookingStatus.Completed || computedStatus == ComputedBookingStatus.Cancelled;
-                })
-                .ToList();
-
-            var totalCount = matchingBookings.Count;
-
-            var pageBookings = matchingBookings
-                .Skip((page - 1) * pageSize)
-                .Take(pageSize)
-                .ToList();
-
-            if (pageBookings.Count == 0)
+            if (!string.IsNullOrWhiteSpace(q.Search))
             {
+                var term = q.Search.Trim();
+                var like = $"%{term}%";
+                var idPrefix = (term.StartsWith("BK-", StringComparison.OrdinalIgnoreCase) ? term[3..] : term).ToLowerInvariant() + "%";
+
+                query = query.Where(b =>
+                    EF.Functions.ILike(b.id.ToString(), idPrefix) ||
+                    EF.Functions.ILike(b.space_title, like) ||
+                    EF.Functions.ILike(b.space_address, like) ||
+                    EF.Functions.ILike(b.space_city, like) ||
+                    (b.vehicle != null && b.vehicle.registration_number != null && EF.Functions.ILike(b.vehicle.registration_number, like)) ||
+                    (b.slot != null && EF.Functions.ILike(b.slot.label, like)));
+            }
+
+            if (q.VehicleType.HasValue) 
+                query = query.Where(b => b.vehicle_type == q.VehicleType.Value);
+            
+            if (q.DateFrom.HasValue) 
+                query = query.Where(b => b.booking_date >= q.DateFrom.Value);
+            
+            if (q.DateTo.HasValue) 
+                query = query.Where(b => b.booking_date <= q.DateTo.Value);
+
+            var bookings = await query.Include(b => b.space).Include(b => b.vehicle).ToListAsync();
+
+            var refunds = (await _context.booking_refunds.AsNoTracking().Where(r => r.user_id == userId).ToListAsync())
+                .GroupBy(r => r.booking_id)
+                .ToDictionary(
+                    g => g.Key,
+                    g => new RefundInfo(g.Sum(r => r.amount),
+                                        g.Any(r => r.status == RefundStatus.pending) ? RefundStatus.pending : RefundStatus.refunded));
+
+            var rows = bookings.Select(b => new MyBookingRow(b, BookingStatusCalculator.Compute(b, b.space?.timezone))).ToList();
+
+            IEnumerable<MyBookingRow> filtered = q.Tab == "active"
+                ? rows.Where(r => r.Status is ComputedBookingStatus.Active or ComputedBookingStatus.Upcoming)
+                : rows.Where(r => r.Status is ComputedBookingStatus.Completed or ComputedBookingStatus.Cancelled);
+
+            if (q.Tab == "history")
+            {
+                if (q.HistoryFilter == "completed")
+                    filtered = filtered.Where(r => r.Status == ComputedBookingStatus.Completed);
+                else if (q.HistoryFilter == "cancelled")
+                    filtered = filtered.Where(r => r.Status == ComputedBookingStatus.Cancelled);
+
+                filtered = q.Refund switch
+                {
+                    "pending" => filtered.Where(r => refunds.TryGetValue(r.Booking.id, out var x) && x.Status == RefundStatus.pending),
+                    "refunded" => filtered.Where(r => refunds.TryGetValue(r.Booking.id, out var x) && x.Status == RefundStatus.refunded),
+                    "none" => filtered.Where(r => !refunds.ContainsKey(r.Booking.id)),
+                    _ => filtered
+                };
+            }
+
+            var desc = q.SortOrder == SortDirection.desc;
+            var text = StringComparer.OrdinalIgnoreCase;
+
+            var sorted = q.SortBy switch
+            {
+                "date" => Order(filtered, r => StartOf(r.Booking), desc),
+                "amount" => Order(filtered, r => r.Booking.total_price, desc),
+                "space" => Order(filtered, r => r.Booking.space_title, desc, text),
+                "vehicle" => Order(filtered, r => r.Booking.vehicle?.registration_number ?? string.Empty, desc, text),
+                "duration" => Order(filtered, r => r.Booking.duration_minutes, desc),
+                _ => Order(filtered, r => r.Booking.created_at, desc)
+            };
+
+            var ordered = sorted.ThenBy(r => r.Booking.id).ToList();
+            var totalCount = ordered.Count;
+            var pageRows = ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+
+            if (pageRows.Count == 0)
                 return new PagedResultDto<MySpaceBookingsDto>
                 {
                     Items = new List<MySpaceBookingsDto>(),
@@ -167,18 +191,13 @@ namespace ParkMitra_BE.Services
                     Page = page,
                     PageSize = pageSize
                 };
-            }
 
-            var spaceIds = pageBookings
-                .Select(b => b.space_id)
-                .Distinct()
-                .ToList();
+            var spaceIds = pageRows.Select(r => r.Booking.space_id).Distinct().ToList();
 
-            // Latest APPROVED/PENDING title update per space
             var titleUpdates = await _context.parking_space_update_requests
                 .Where(u =>
-                    u.field == "title" &&
-                    spaceIds.Contains(u.space_id) &&
+                    u.field == "title" && 
+                    spaceIds.Contains(u.space_id) && 
                     (u.status == "APPROVED" || u.status == "PENDING"))
                 .OrderByDescending(u => u.created_at)
                 .ToListAsync();
@@ -187,19 +206,20 @@ namespace ParkMitra_BE.Services
                 .GroupBy(u => u.space_id)
                 .ToDictionary(g => g.Key, g => g.First());
 
-            var items = pageBookings.Select(b =>
+            var items = pageRows.Select(r =>
             {
+                var b = r.Booking;
                 var displayTitle = b.space_title;
 
                 if (latestTitleBySpace.TryGetValue(b.space_id, out var update))
                 {
                     displayTitle =
-                        !string.IsNullOrEmpty(update.new_value) &&
-                        !string.IsNullOrEmpty(update.old_value) &&
-                        update.new_value != update.old_value
+                        !string.IsNullOrEmpty(update.new_value) && !string.IsNullOrEmpty(update.old_value) && update.new_value != update.old_value
                             ? $"{update.new_value} (previously {update.old_value})"
                             : update.new_value ?? update.old_value ?? b.space_title;
                 }
+
+                var hasRefund = refunds.TryGetValue(b.id, out var refund);
 
                 return new MySpaceBookingsDto
                 {
@@ -214,7 +234,7 @@ namespace ParkMitra_BE.Services
                     DurationMinutes = b.duration_minutes,
                     TotalPrice = b.total_price,
                     Status = b.status,
-                    ComputedStatus = BookingStatusCalculator.Compute(b, b.space?.timezone),
+                    ComputedStatus = r.Status,
                     BookingDate = b.booking_date,
                     StartTime = b.start_time,
                     EndTime = b.end_time,
@@ -225,57 +245,36 @@ namespace ParkMitra_BE.Services
                     VehicleNumber = b.vehicle?.registration_number,
                     SlotId = b.slot_id,
                     HasUsedFreeExtension = b.has_used_free_extension,
-                    FreeExtensionMinutesUsed = b.free_extension_minutes_used
+                    FreeExtensionMinutesUsed = b.free_extension_minutes_used,
+                    RefundAmount = hasRefund ? refund!.Amount : null,
+                    RefundStatus = hasRefund ? refund!.Status : null
                 };
             }).ToList();
 
             return new PagedResultDto<MySpaceBookingsDto>
-            {
+            { 
                 Items = items,
                 TotalCount = totalCount,
                 Page = page,
-                PageSize = pageSize
+                PageSize = pageSize 
             };
         }
 
         public async Task<MySpaceBookingsCountDto> GetMySpaceBookingsCountAsync(Guid userId)
         {
-            var bookings = await _context.bookings
-                .Where(b => b.user_id == userId)
+            var bookings = await _context.bookings.AsNoTracking()
+                .Where(b => b.user_id == userId &&
+                            (b.status == BookingStatus.Confirmed || b.status == BookingStatus.Cancelled))
+                .Include(b => b.space)
                 .ToListAsync();
 
-            var active = 0;
-            var completed = 0;
-            var cancelled = 0;
-
-            foreach (var booking in bookings)
-            {
-                var computedStatus = BookingStatusCalculator.Compute(
-                    booking,
-                    booking.space?.timezone);
-
-                switch (computedStatus)
-                {
-                    case ComputedBookingStatus.Active:
-                    case ComputedBookingStatus.Upcoming:
-                        active++;
-                        break;
-
-                    case ComputedBookingStatus.Completed:
-                        completed++;
-                        break;
-
-                    case ComputedBookingStatus.Cancelled:
-                        cancelled++;
-                        break;
-                }
-            }
+            var statuses = bookings.Select(b => BookingStatusCalculator.Compute(b, b.space?.timezone)).ToList();
 
             return new MySpaceBookingsCountDto
             {
-                Active = active,
-                Completed = completed,
-                Cancelled = cancelled
+                Active = statuses.Count(s => s is ComputedBookingStatus.Active or ComputedBookingStatus.Upcoming),
+                Completed = statuses.Count(s => s == ComputedBookingStatus.Completed),
+                Cancelled = statuses.Count(s => s == ComputedBookingStatus.Cancelled)
             };
         }
 
@@ -571,23 +570,103 @@ namespace ParkMitra_BE.Services
             return counts;
         }
 
-        public async Task<ApiResponseDto> CancelAsync(Guid userId, Guid bookingId)
+        public async Task<CancelPreviewDto?> GetCancelPreviewAsync(Guid userId, Guid bookingId)
         {
-            var bookingEntity = await _context.bookings.FirstOrDefaultAsync(b => b.id == bookingId && b.user_id == userId);
-            if (bookingEntity == null)
-                return new ApiResponseDto { Success = false, Message = "Booking not found." };
+            var b = await _context.bookings.AsNoTracking().Include(x => x.space)
+                .FirstOrDefaultAsync(x => x.id == bookingId && x.user_id == userId);
+            if (b == null) return null;
 
-            bookingEntity.status = BookingStatus.Cancelled;
-            bookingEntity.cancelled_at = DateTime.UtcNow;
-            bookingEntity.cancelled_by = userId;
-            bookingEntity.is_cancelled_by_admin = false;
-            bookingEntity.updated_at = DateTime.UtcNow;
+            var paid = await _bookingRepository.GetPaidPaymentsForBookingAsync(b.id);
+            var hours = RefundPolicy.HoursBeforeStart(b, b.space?.timezone);
 
-            await _context.SaveChangesAsync();
+            if (!IsCancellable(b))
+                return new CancelPreviewDto
+                {
+                    CanCancel = false,
+                    Message = b.status != BookingStatus.Confirmed
+                        ? "Only confirmed bookings can be cancelled."
+                        : "This booking has already started, so it can't be cancelled.",
+                    AmountPaid = paid.Sum(p => p.total_payable ?? 0m)
+                };
 
-            return new ApiResponseDto {
+            var percent = RefundPolicy.Percent(hours);
+
+            return new CancelPreviewDto
+            {
+                CanCancel = true,
+                HoursBeforeStart = Math.Round(hours, 1),
+                AmountPaid = paid.Sum(p => p.total_payable ?? 0m),
+                RefundPercent = percent,
+                RefundAmount = paid.Sum(p => RefundPolicy.RefundAmount(p.total_payable ?? 0m, percent))
+            };
+        }
+
+        public async Task<CancelBookingResultDto> CancelAsync(Guid userId, Guid bookingId)
+        {
+            var b = await _context.bookings.Include(x => x.space)
+                .FirstOrDefaultAsync(x => x.id == bookingId && x.user_id == userId);
+
+            if (b == null)
+                return new CancelBookingResultDto { Success = false, Message = "Booking not found." };
+
+            if (!IsCancellable(b))
+                return new CancelBookingResultDto
+                {
+                    Success = false,
+                    ErrorCode = "BOOKING_NOT_CANCELLABLE",
+                    Message = "This booking can no longer be cancelled."
+                };
+
+            var paid = await _bookingRepository.GetPaidPaymentsForBookingAsync(b.id);
+            var percent = RefundPolicy.Percent(RefundPolicy.HoursBeforeStart(b, b.space?.timezone));
+
+            decimal refund;
+            try
+            {
+                refund = await _bookingRepository.CancelBookingAsync(b, paid, percent, userId, byAdmin: false, reason: null);
+            }
+            catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
+            {
+                return new CancelBookingResultDto
+                {
+                    Success = false,
+                    ErrorCode = "BOOKING_NOT_CANCELLABLE",
+                    Message = "This booking was already cancelled."
+                };
+            }
+
+            return new CancelBookingResultDto
+            {
                 Success = true,
-                Message = "Booking cancelled"
+                RefundPercent = percent,
+                RefundAmount = refund,
+                Message = refund > 0
+                    ? $"Booking cancelled. A refund of ₹{refund:0.##} will be sent to your original payment method."
+                    : "Booking cancelled. This cancellation is not eligible for a refund."
+            };
+        }
+
+        public async Task<PricePreviewDto?> GetPricePreviewAsync(Guid spaceId, DateOnly date, TimeOnly start, TimeOnly end, bool isFullDay)
+        {
+            var space = await _context.parking_spaces.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.id == spaceId && s.available && s.listing_status == "approved");
+            if (space == null || end <= start)
+                return null;
+
+            var minutes = (int)(end.ToTimeSpan() - start.ToTimeSpan()).TotalMinutes;
+            
+            var pricing = PricingCalculator.Calculate(
+                await _pricingSettings.GetCurrentAsync() ?? throw new InvalidDataException("pricing is not configured. Please add the details "),
+                PricingCalculator.CalculateBasePrice(space, date, minutes, isFullDay)
+            );
+
+            return new PricePreviewDto
+            {
+                DurationMinutes = minutes,
+                BasePrice = pricing.BasePrice,
+                ServiceFee = pricing.ServiceFee,
+                Gst = pricing.Gst,
+                TotalPayable = pricing.TotalPayable
             };
         }
 
@@ -616,6 +695,9 @@ namespace ParkMitra_BE.Services
 
             if (booking == null)
                 throw new InvalidOperationException("Booking not found.");
+
+            if (booking.status == BookingStatus.Cancelled)
+                throw new InvalidOperationException("This booking is already cancelled. Please refresh your page to view the latest data.");
 
             if (booking.status != BookingStatus.Confirmed)
                 throw new InvalidOperationException("Only confirmed bookings can be rescheduled.");
@@ -713,7 +795,7 @@ namespace ParkMitra_BE.Services
                     Math.Max(0, parkingExtensionCost - graceDiscount);
             }
 
-            var pricing = await _pricingService.CalculateAsync(payableParkingExtensionCost);
+            var pricing = PricingCalculator.Calculate(await _pricingSettings.GetCurrentAsync() ?? throw new InvalidDataException("pricing is not configured. Please add the details "), payableParkingExtensionCost);
 
             decimal currentBookingTotal = booking.total_price;
 
@@ -786,5 +868,17 @@ namespace ParkMitra_BE.Services
 
             return paymentId;
         }
+
+        // Only a confirmed booking that has not started yet can be cancelled
+        private static bool IsCancellable(booking b) =>
+            b.status == BookingStatus.Confirmed &&
+            BookingStatusCalculator.Compute(b, b.space?.timezone) == ComputedBookingStatus.Upcoming;
+
+        private static IOrderedEnumerable<MyBookingRow> Order<TKey>(
+            IEnumerable<MyBookingRow> rows, Func<MyBookingRow, TKey> key, bool desc, IComparer<TKey>? comparer = null) =>
+            desc ? rows.OrderByDescending(key, comparer) : rows.OrderBy(key, comparer);
+
+        private static DateTime StartOf(booking b) =>
+            b.booking_date?.ToDateTime(b.start_time ?? TimeOnly.MinValue) ?? DateTime.MinValue;
     }
 }

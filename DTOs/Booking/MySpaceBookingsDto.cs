@@ -28,6 +28,8 @@ namespace ParkMitra_BE.DTOs.Booking
         public string? SlotLabel { get; set; }
         public bool HasUsedFreeExtension { get; set; }
         public int FreeExtensionMinutesUsed { get; set; }
+        public decimal? RefundAmount { get; set; }
+        public RefundStatus? RefundStatus { get; set; }
     }
 
     public class MySpaceBookingsCountDto

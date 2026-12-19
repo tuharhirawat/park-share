@@ -53,5 +53,16 @@ namespace ParkMitra_BE.Mappers
             VehicleType = s.vehicle_type,
             IsActive = s.is_active
         };
+
+        public static HostPayoutAccountDto MapHostPayoutAccount(host_payout_account a) => new()
+        {
+            HasAccount = true,
+            AccountHolder = a.account_holder,
+            AccountNumberMasked = "••••" + a.account_last4,
+            Ifsc = a.ifsc,
+            UpiId = a.upi_id,
+            PanMasked = "••••••" + a.pan_last4,
+            UpdatedAt = a.updated_at
+        };
     }
 }

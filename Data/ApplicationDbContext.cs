@@ -65,6 +65,14 @@ public partial class ApplicationDbContext : DbContext
 
     public virtual DbSet<company_setting> company_settings { get; set; }
 
+    public virtual DbSet<host_settlement> host_settlements { get; set; }
+
+    public virtual DbSet<host_settlement_item> host_settlement_items { get; set; }
+
+    public virtual DbSet<host_payout_account> host_payout_accounts { get; set; }
+
+    public virtual DbSet<booking_refund> booking_refunds { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder
@@ -128,6 +136,8 @@ public partial class ApplicationDbContext : DbContext
             entity.Property(e => e.id).HasDefaultValueSql("gen_random_uuid()");
             entity.Property(e => e.created_at).HasDefaultValueSql("now()");
             entity.Property(e => e.is_created_by_admin).HasDefaultValue(false);
+            entity.Property(e => e.is_cancelled_by_admin).HasDefaultValue(false);
+            entity.Property(e => e.cancelled_at).HasColumnType("timestamp with time zone");
             entity.Property(e => e.expires_at).HasColumnType("timestamp without time zone");
             entity.Property(e => e.free_extension_minutes_used)
                 .HasDefaultValue(0)
@@ -553,12 +563,12 @@ public partial class ApplicationDbContext : DbContext
                 .HasDefaultValue(false);
             entity.Property(e => e.service_fee_percent)
                 .HasPrecision(5, 2)
-                .HasDefaultValue(0);
+                .HasDefaultValue(0m);
             entity.Property(e => e.gst_enabled)
                 .HasDefaultValue(false);
             entity.Property(e => e.gst_percent)
                 .HasPrecision(5, 2)
-                .HasDefaultValue(0);
+                .HasDefaultValue(0m);
             entity.Property(e => e.reason).IsRequired();
             entity.Property(e => e.changed_by);
             entity.Property(e => e.changed_at)
@@ -587,6 +597,149 @@ public partial class ApplicationDbContext : DbContext
             entity.Property(e => e.updated_at)
                 .HasDefaultValueSql("now()")
                 .HasColumnType("timestamp with time zone");
+        });
+
+        modelBuilder.Entity<host_settlement>(entity =>
+        {
+            entity.ToTable("host_settlements");
+
+            entity.HasKey(e => e.id).HasName("host_settlements_pkey");
+
+            entity.HasIndex(e => new { e.host_id, e.created_at }, "ix_hs_host_created")
+                .IsDescending(false, true);
+            entity.HasIndex(e => new { e.status, e.created_at }, "ix_hs_status_created")
+                .IsDescending(false, true);
+
+            entity.Property(e => e.id)
+                .HasDefaultValueSql("gen_random_uuid()");
+            entity.Property(e => e.status)
+                .IsRequired()
+                .IsConcurrencyToken();
+            entity.Property(e => e.through_date)
+                .HasColumnType("date");
+            entity.Property(e => e.base_total)
+                .HasPrecision(12, 2);
+            entity.Property(e => e.commission_total)
+                .HasPrecision(12, 2);
+            entity.Property(e => e.payout_total)
+                .HasPrecision(12, 2);
+            entity.Property(e => e.created_at)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp with time zone");
+            entity.Property(e => e.paid_at)
+                .HasColumnType("timestamp with time zone");
+            entity.Property(e => e.hold_reason);
+            entity.Property(e => e.held_by);
+            entity.Property(e => e.held_at)
+                .HasColumnType("timestamp with time zone");
+            entity.Property(e => e.released_by);
+            entity.Property(e => e.released_at)
+                .HasColumnType("timestamp with time zone");
+
+            entity.Property(e => e.status).HasConversion(
+                v => v.ToString().ToLower(),
+                v => Enum.Parse<PayoutStatus>(v, true)
+            );
+        });
+
+        modelBuilder.Entity<host_settlement_item>(entity =>
+        {
+            entity.ToTable("host_settlement_items");
+
+            entity.HasKey(e => e.payment_id)
+                .HasName("host_settlement_items_pkey");
+
+            entity.HasIndex(e => e.settlement_id, "ix_hsi_settlement");
+
+            entity.Property(e => e.base_price)
+                .HasPrecision(12, 2);
+            entity.Property(e => e.host_commission)
+                .HasPrecision(12, 2);
+            entity.Property(e => e.host_payout)
+                .HasPrecision(12, 2);
+
+            entity.HasOne<host_settlement>()
+                .WithMany()
+                .HasForeignKey(e => e.settlement_id)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("host_settlement_items_settlement_id_fkey");
+
+            entity.HasOne<payment>()
+                .WithMany()
+                .HasForeignKey(e => e.payment_id)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("host_settlement_items_payment_id_fkey");
+        });
+
+        modelBuilder.Entity<host_payout_account>(entity =>
+        {
+            entity.ToTable("host_payout_accounts");
+
+            entity.HasKey(e => e.user_id)
+                .HasName("host_payout_accounts_pkey");
+
+            entity.Property(e => e.user_id)
+                .ValueGeneratedNever();
+            entity.Property(e => e.account_holder)
+                .IsRequired();
+            entity.Property(e => e.account_number_enc)
+                .IsRequired();
+            entity.Property(e => e.account_last4)
+                .IsRequired()
+                .HasMaxLength(4);
+            entity.Property(e => e.ifsc)
+                .IsRequired();
+            entity.Property(e => e.upi_id);
+            entity.Property(e => e.pan_enc)
+                .IsRequired();
+            entity.Property(e => e.pan_last4)
+                .IsRequired()
+                .HasMaxLength(4);
+            entity.Property(e => e.created_at)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp with time zone");
+            entity.Property(e => e.updated_at)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp with time zone");
+        });
+
+        modelBuilder.Entity<booking_refund>(entity =>
+        {
+            entity.ToTable("booking_refunds");
+
+            entity.HasKey(e => e.payment_id).HasName("booking_refunds_pkey");
+
+            entity.HasIndex(e => new { e.status, e.requested_at }, "ix_br_status_requested")
+                .IsDescending(false, true);
+            entity.HasIndex(e => e.booking_id, "ix_br_booking");
+
+            entity.Property(e => e.payment_id).ValueGeneratedNever();
+            entity.Property(e => e.amount).HasPrecision(12, 2);
+            entity.Property(e => e.status)
+                .IsRequired()
+                .IsConcurrencyToken();
+            entity.Property(e => e.requested_at)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp with time zone");
+            entity.Property(e => e.processed_at)
+                .HasColumnType("timestamp with time zone");
+
+            entity.Property(e => e.status).HasConversion(
+                v => v.ToString().ToLower(),
+                v => Enum.Parse<RefundStatus>(v, true)
+            );
+
+            entity.HasOne<payment>()
+                .WithMany()
+                .HasForeignKey(e => e.payment_id)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("booking_refunds_payment_id_fkey");
+
+            entity.HasOne<booking>()
+                .WithMany()
+                .HasForeignKey(e => e.booking_id)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("booking_refunds_booking_id_fkey");
         });
 
         OnModelCreatingPartial(modelBuilder);

@@ -29,8 +29,6 @@ public class Program
         builder.Services.AddEndpointsApiExplorer();
         builder.Services.AddSwaggerGen();
 
-        builder.Services.AddScoped<CurrentTimeZoneValidator>();
-
         // Business Services
         builder.Services.AddScoped<AuthService>();
         builder.Services.AddScoped<ThirdPartyAuthService>();
@@ -39,14 +37,13 @@ public class Program
         builder.Services.AddScoped<UserInitializationService>();
         builder.Services.AddScoped<ProfileService>();
         builder.Services.AddScoped<HostService>();
+        builder.Services.AddScoped<HostPayoutService>();
         builder.Services.AddScoped<ParkingSpaceService>();
         builder.Services.AddScoped<BookingService>();
         builder.Services.AddScoped<VehicleService>();
-        builder.Services.AddScoped<HostService>();
         builder.Services.AddScoped<ImageUploadService>();
         builder.Services.AddScoped<ReviewService>();
         builder.Services.AddScoped<PaymentService>();
-        builder.Services.AddScoped<PricingService>();
         builder.Services.AddScoped<LocationService>();
         builder.Services.AddScoped<BannerService>();
 
@@ -64,14 +61,17 @@ public class Program
         builder.Services.AddScoped<AdminTeamService>();
         builder.Services.AddScoped<AdminProfileService>();
 
-        // Repositories
+        // Repositories (shared database logic)
         builder.Services.AddScoped<BookingRepository>();
         builder.Services.AddScoped<PaymentRepository>();
         builder.Services.AddScoped<PricingSettingsRepository>();
         builder.Services.AddScoped<LocationRepository>();
+        builder.Services.AddScoped<RevenueRepository>();
+        builder.Services.AddScoped<ProfileRepository>();
 
         builder.Services.AddMemoryCache();
         builder.Services.AddSingleton<ICodeVerifierStore, MemoryCodeVerifierStore>();
+        builder.Services.AddSingleton<FieldEncryptor>();
 
         // Infrastructure Clients
         builder.Services.AddScoped<IAuthProviderClient, SupabaseAuthClient>();

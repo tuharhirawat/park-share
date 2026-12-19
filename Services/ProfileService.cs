@@ -23,21 +23,6 @@ namespace ParkMitra_BE.Services
             _supabaseAuthClient = supabaseAuthClient;
         }
 
-        public async Task<List<ProfileDto>> GetProfilesAsync()
-        {
-            return await _context.profiles
-                .Select(p => new ProfileDto
-                {
-                    UserId = p.user_id,
-                    FullName = p.full_name,
-                    Email = p.email,
-                    MobileNumber = p.mobile_number,
-                    IsHost = p.is_host,
-                    CurrentStatus = p.current_status
-                })
-                .ToListAsync();
-        }
-
         public async Task<ProfileDto?> GetByUserIdAsync(Guid userId)
         {
             return await _context.profiles
@@ -54,33 +39,24 @@ namespace ParkMitra_BE.Services
                 .FirstOrDefaultAsync();
         }
 
-        public async Task<bool> UpdateProfileAsync(
-            Guid userId,
-            string fullName,
-            string mobileNumber)
+        public async Task<bool> UpdateProfileAsync(Guid userId, string fullName, string mobileNumber)
         {
-            var profile = await _context.profiles
-                .FirstOrDefaultAsync(x => x.user_id == userId);
+            var profile = await _context.profiles.FirstOrDefaultAsync(x => x.user_id == userId);
+            if (profile == null) return false;
 
-            if (profile == null)
-                return false;
+            var newMobile = string.IsNullOrWhiteSpace(mobileNumber) ? null : mobileNumber.Trim();
 
-            if (!string.IsNullOrWhiteSpace(mobileNumber))
+            if (newMobile != null)
             {
-                var mobileExists = await _context.profiles
-                    .AnyAsync(x =>
-                        x.mobile_number == mobileNumber &&
-                        x.user_id != userId);
-
-                if (mobileExists)
-                    return false;
+                var mobileTaken = await _context.profiles.AnyAsync(x => x.mobile_number == newMobile && x.user_id != userId);
+                if (mobileTaken) return false;
             }
 
+            if (profile.mobile_number != newMobile)
+                profile.is_phone_verified = false;
+
             profile.full_name = fullName.Trim();
-            profile.mobile_number =
-                string.IsNullOrWhiteSpace(mobileNumber)
-                    ? null
-                    : mobileNumber.Trim();
+            profile.mobile_number = newMobile;
 
             await _context.SaveChangesAsync();
 
@@ -121,13 +97,11 @@ namespace ParkMitra_BE.Services
 
             if (!response.IsSuccessStatusCode)
             {
-                var error =
-                    await response.Content.ReadAsStringAsync();
 
                 return new ApiResponseDto
                 {
                     Success = false,
-                    Message = error
+                    Message = "The email could not be updated. Please try again."
                 };
             }
 
@@ -139,33 +113,50 @@ namespace ParkMitra_BE.Services
         }
 
         public async Task<ApiResponseDto> UpdatePasswordAsync(
-            string accessToken, string newPassword
-        )
+            Guid userId, string accessToken, bool requireCurrentPassword, string? currentPassword, string newPassword)
         {
-            var response = await _supabaseAuthClient.UpdateAuthenticatedUserAsync(
-                accessToken,
-                new
-                {
-                    password = newPassword
-                }
-            );
-
-            if (!response.IsSuccessStatusCode)
+            if (requireCurrentPassword)
             {
-                var error =
-                    await response.Content.ReadAsStringAsync();
+                if (string.IsNullOrWhiteSpace(currentPassword))
+                    return new ApiResponseDto { 
+                        Success = false, 
+                        Message = "Enter your current password." 
+                    };
 
-                return new ApiResponseDto
-                {
-                    Success = false,
-                    Message = error
-                };
+                if (string.Equals(currentPassword, newPassword, StringComparison.Ordinal))
+                    return new ApiResponseDto { 
+                        Success = false, 
+                        Message = "Current password and New password cannot be the same" 
+                    };
+
+                var email = await _context.profiles.AsNoTracking()
+                    .Where(p => p.user_id == userId).Select(p => p.email).FirstOrDefaultAsync();
+
+                var check = await _supabaseAuthClient.AuthenticatePasswordUserAsync(
+                    new { 
+                        email = email?.Trim().ToLowerInvariant(), 
+                        password = currentPassword 
+                    });
+
+                if (!check.IsSuccessStatusCode)
+                    return new ApiResponseDto { 
+                        Success = false, 
+                        Message = "The current password is incorrect." 
+                    }   ;
             }
 
-            return new ApiResponseDto
-            {
-                Success = true,
-                Message = "Password updated successfully."
+            var response = await _supabaseAuthClient.UpdateAuthenticatedUserAsync(accessToken, new { password = newPassword });
+
+            if (!response.IsSuccessStatusCode)
+                return new ApiResponseDto { 
+                    Success = false, 
+                    Message = "The new password was not accepted. Try a stronger password." 
+                };
+
+            return new ApiResponseDto 
+            { 
+                Success = true, 
+                Message = "Password updated successfully." 
             };
         }
     }

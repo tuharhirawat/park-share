@@ -53,28 +53,17 @@ namespace ParkMitra_BE.Controllers
         }
 
         [HttpGet("GetMyBookings")]
-        public async Task<IActionResult> GetMyBookings(
-            [FromQuery] string tab = "active",
-            [FromQuery] string historyFilter = "all",
-            [FromQuery] int page = 1,
-            [FromQuery] int pageSize = 10)
+        public async Task<IActionResult> GetMyBookings([FromQuery] MyBookingsQueryDto query)
         {
             var accessToken = Request.Cookies["access_token"];
-            if (string.IsNullOrEmpty(accessToken))
+            if (string.IsNullOrEmpty(accessToken)) 
                 return Unauthorized();
 
             var currentUser = await _currentUserService.GetCurrentUserAsync(accessToken);
-            if (currentUser == null)
+            if (currentUser == null) 
                 return Unauthorized();
 
-            var bookings = await _bookingService.GetMyBookingsAsync(
-                currentUser.UserId,
-                tab,
-                historyFilter,
-                page,
-                pageSize);
-
-            return Ok(bookings);
+            return Ok(await _bookingService.GetMyBookingsAsync(currentUser.UserId, query));
         }
 
         [HttpGet("GetMySpaceBookingsCount")]
@@ -184,6 +173,28 @@ namespace ParkMitra_BE.Controllers
 
             var result = await _bookingService.GetBookingsCountBySpaceIdAsync(currentUser.UserId, spaceId, fromDate, toDate);
             return Ok(result);
+        }
+
+        [HttpGet("PricePreview")]
+        public async Task<IActionResult> GetPricePreview(
+            [FromQuery] Guid spaceId, [FromQuery] DateOnly date, [FromQuery] TimeOnly startTime,
+            [FromQuery] TimeOnly endTime, [FromQuery] bool isFullDay = false)
+        {
+            var result = await _bookingService.GetPricePreviewAsync(spaceId, date, startTime, endTime, isFullDay);
+            return result == null ? NotFound() : Ok(result);
+        }
+
+        [HttpGet("CancelPreview/{id}")]
+        public async Task<IActionResult> GetCancelPreview(Guid id)
+        {
+            var accessToken = Request.Cookies["access_token"];
+            if (string.IsNullOrEmpty(accessToken)) return Unauthorized();
+
+            var currentUser = await _currentUserService.GetCurrentUserAsync(accessToken);
+            if (currentUser == null) return Unauthorized();
+
+            var preview = await _bookingService.GetCancelPreviewAsync(currentUser.UserId, id);
+            return preview == null ? NotFound() : Ok(preview);
         }
     }
 }

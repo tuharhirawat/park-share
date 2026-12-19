@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using ParkMitra_BE.DTOs.Booking;
 using ParkMitra_BE.DTOs.Booking.Admin;
 using ParkMitra_BE.DTOs.Payment;
@@ -13,7 +13,7 @@ namespace ParkMitra_BE.Mappers
         {
             Id = b.id,
             Reference = "BK-" + b.id.ToString("N")[..8].ToUpperInvariant(),
-            Status = status.ToString().ToLowerInvariant(),
+            Status = status,
             BookingDate = b.booking_date,
             StartTime = b.start_time,
             EndTime = b.end_time,

@@ -6,16 +6,19 @@ using ParkMitra_BE.Enums;
 using ParkMitra_BE.Helpers;
 using ParkMitra_BE.Models;
 using ParkMitra_BE.Mappers;
+using ParkMitra_BE.Repositories;
 
 namespace ParkMitra_BE.Services
 {
     public class HostService
     {
         private readonly ApplicationDbContext _context;
+        private readonly RevenueRepository _revenue;
 
-        public HostService(ApplicationDbContext context)
+        public HostService(ApplicationDbContext context, RevenueRepository revenue)
         {
             _context = context;
+            _revenue = revenue;
         }
 
         public async Task<ApiResponseDto> BecomeHostAsync(Guid userId)
@@ -62,6 +65,17 @@ namespace ParkMitra_BE.Services
                 };
             }
 
+            var hasPayoutAccount = await _context.host_payout_accounts.AnyAsync(a => a.user_id == userId);
+            if (!hasPayoutAccount)
+            {
+                return new ApiResponseDto
+                {
+                    Success = false,
+                    ErrorCode = "PAYOUT_ACCOUNT_REQUIRED",
+                    Message = "Please add your payout details before becoming a host."
+                };
+            }
+
             profile.is_host = true;
 
             _context.hosts.Add(new host
@@ -80,10 +94,7 @@ namespace ParkMitra_BE.Services
             };
         }
 
-        public async Task<HostDashboardDto> GetDashboardSummaryAsync(
-            Guid userId,
-            int page = 1,
-            int pageSize = 10)
+        public async Task<HostDashboardDto> GetDashboardSummaryAsync(Guid userId, int page = 1, int pageSize = 10)
         {
             page = Math.Max(1, page);
             pageSize = Math.Clamp(pageSize, 1, 50);
@@ -94,40 +105,18 @@ namespace ParkMitra_BE.Services
 
             var totalSpaces = await spacesQuery.CountAsync();
 
-            var approvedSpaceIds = await spacesQuery
-                .Select(s => s.id)
-                .ToListAsync();
+            var earningsBySpace = await _revenue.HostEarnings()
+                .Where(e => e.HostId == userId)
+                .GroupBy(e => e.SpaceId)
+                .Select(g => new { SpaceId = g.Key, Amount = g.Sum(e => e.Amount) })
+                .ToDictionaryAsync(x => x.SpaceId, x => x.Amount);
 
-            var totalBookings = 0;
-            decimal totalEarnings = 0;
+            var totalBookings = await _context.bookings
+                .CountAsync(b => b.space.user_id == userId && b.status == BookingStatus.Confirmed);
 
-            if (approvedSpaceIds.Count > 0)
-            {
-                var allSpaces = await spacesQuery.ToListAsync();
-                var timezoneBySpaceId = allSpaces.ToDictionary(s => s.id, s => s.timezone);
-
-                var allBookings = await _context.bookings
-                    .Where(b => approvedSpaceIds.Contains(b.space_id))
-                    .ToListAsync();
-                totalBookings = allBookings.Count;
-
-                foreach (var booking in allBookings)
-                {
-                    var computedStatus = BookingStatusCalculator.Compute(
-                        booking, timezoneBySpaceId.GetValueOrDefault(booking.space_id));
-
-                    if (computedStatus != ComputedBookingStatus.Cancelled)
-                    {
-                        totalEarnings += booking.total_price;
-                    }
-                }
-            }
-
-            var averageRating = approvedSpaceIds.Count == 0
-                ? 0
-                : await _context.reviews
-                    .Where(r => approvedSpaceIds.Contains(r.space_id))
-                    .AverageAsync(r => (decimal?)r.rating) ?? 0;
+            var averageRating = await _context.reviews
+                .Where(r => r.space.user_id == userId && r.space.listing_status == "approved")
+                .AverageAsync(r => (decimal?)r.rating) ?? 0;
 
             var spaces = await spacesQuery
                 .OrderByDescending(s => s.created_at)
@@ -135,40 +124,29 @@ namespace ParkMitra_BE.Services
                 .Take(pageSize)
                 .ToListAsync();
 
-            var statsBySpace = new Dictionary<Guid, HostSpaceStatsDto>();
+            var spaceIds = spaces.Select(s => s.id).ToList();
+            var timezoneBySpace = spaces.ToDictionary(s => s.id, s => s.timezone);
 
-            if (spaces.Count > 0)
+            var statsBySpace = spaceIds.ToDictionary(
+                id => id,
+                id => new HostSpaceStatsDto { Earnings = earningsBySpace.GetValueOrDefault(id) });
+
+            var confirmed = await _context.bookings
+                .Where(b => spaceIds.Contains(b.space_id) && b.status == BookingStatus.Confirmed)
+                .ToListAsync();
+
+            foreach (var b in confirmed)
             {
-                var spaceIds = spaces
-                    .Select(s => s.id)
-                    .ToList();
+                var stats = statsBySpace[b.space_id];
+                stats.TotalBookings++;
 
-                var spaceTimezoneById = spaces.ToDictionary(s => s.id, s => s.timezone);
-
-                var bookingRows = await _context.bookings
-                    .Where(b => spaceIds.Contains(b.space_id))
-                    .ToListAsync();
-
-                statsBySpace = spaceIds.ToDictionary(id => id, id => new HostSpaceStatsDto());
-
-                foreach (var b in bookingRows)
-                {
-                    var computed = BookingStatusCalculator.Compute(
-                        b, spaceTimezoneById.GetValueOrDefault(b.space_id));
-
-                    var stats = statsBySpace[b.space_id];
-
-                    stats.TotalBookings++;
-
-                    if (computed != ComputedBookingStatus.Cancelled)
-                        stats.Earnings += b.total_price;
-
-                    if (computed == ComputedBookingStatus.Active)
-                        stats.ActiveNow++;
-
-                    if (computed == ComputedBookingStatus.Upcoming)
-                        stats.UpcomingCount++;
-                }
+                var computed = BookingStatusCalculator.Compute(b, timezoneBySpace[b.space_id]);
+                
+                if (computed == ComputedBookingStatus.Active) 
+                    stats.ActiveNow++;
+                
+                if (computed == ComputedBookingStatus.Upcoming)
+                    stats.UpcomingCount++;
             }
 
             var items = spaces.Select(s =>
@@ -184,12 +162,11 @@ namespace ParkMitra_BE.Services
                 return dto;
             }).ToList();
 
-
             return new HostDashboardDto
             {
                 TotalSpaces = totalSpaces,
                 TotalBookings = totalBookings,
-                TotalEarnings = totalEarnings,
+                TotalEarnings = earningsBySpace.Values.Sum(),
                 AverageRating = averageRating,
                 Spaces = new PagedResultDto<HostSpaceDto>
                 {
@@ -312,8 +289,17 @@ namespace ParkMitra_BE.Services
             if (space == null)
                 return new ApiResponseDto { Success = false, Message = "Listing not found." };
 
+            if (available && space.disabled_by != null)
+                return new ApiResponseDto
+                {
+                    Success = false,
+                    ErrorCode = "DISABLED_BY_ADMIN",
+                    Message = "This space was disabled by ParkMitra. Please contact support to enable it again."
+                };
+
             space.available = available;
             space.updated_at = DateTime.UtcNow;
+
             await _context.SaveChangesAsync();
 
             return new ApiResponseDto { Success = true, Message = available ? "Space enabled" : "Space disabled" };
@@ -321,28 +307,27 @@ namespace ParkMitra_BE.Services
 
         public async Task<List<EarningsTrendPointDto>> GetSpaceEarningsTrendAsync(Guid userId, Guid spaceId)
         {
-            var space = await _context.parking_spaces
-                .FirstOrDefaultAsync(s => s.id == spaceId && s.user_id == userId);
-            if (space == null) return new List<EarningsTrendPointDto>();
+            if (!await _context.parking_spaces.AnyAsync(s => s.id == spaceId && s.user_id == userId))
+                return new List<EarningsTrendPointDto>();
 
-            var sixMonthsAgo = DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(-6));
-            var bookings = await _context.bookings
-                .Where(b => b.space_id == spaceId && b.booking_date >= sixMonthsAgo)
+            var thisMonth = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1);
+            var from = DateOnly.FromDateTime(thisMonth.AddMonths(-5));
+
+            var rows = await _revenue.HostEarnings()
+                .Where(e => e.SpaceId == spaceId && e.BookingDate >= from)
                 .ToListAsync();
 
             var points = new List<EarningsTrendPointDto>();
-            for (int i = 5; i >= 0; i--)
+            for (var i = 5; i >= 0; i--)
             {
-                var month = DateTime.UtcNow.AddMonths(-i);
-                var key = month.ToString("yyyy-MM");
-                var sum = bookings
-                    .Where(b => b.booking_date.HasValue
-                        && b.booking_date.Value.ToString("yyyy-MM") == key
-                        && BookingStatusCalculator.Compute(b, space.timezone) != ComputedBookingStatus.Cancelled)
-                    .Sum(b => b.total_price);
+                var month = thisMonth.AddMonths(-i);
+                var sum = rows
+                    .Where(e => e.BookingDate!.Value.Year == month.Year && e.BookingDate.Value.Month == month.Month)
+                    .Sum(e => e.Amount);
 
                 points.Add(new EarningsTrendPointDto { Month = month.ToString("MMM"), Earnings = sum });
             }
+
             return points;
         }
 

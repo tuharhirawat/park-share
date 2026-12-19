@@ -1,8 +1,8 @@
 ﻿namespace ParkMitra_BE.Helpers
 {
-    public class CurrentTimeZoneValidator
+    public static class CurrentTimeZoneValidator
     {
-        public bool IsTodayInTimezone(DateOnly date, string timezoneId)
+        public static bool IsTodayInTimezone(DateOnly date, string timezoneId)
         {
             try
             {

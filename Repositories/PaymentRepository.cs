@@ -14,16 +14,13 @@ namespace ParkMitra_BE.Repositories
     {
         private readonly ApplicationDbContext _context;
         private readonly IPaymentGatewayClient _paymentGatewayClient;
-        private readonly BookingService _bookingService;
+        private readonly BookingRepository _bookingRepository;
 
-        public PaymentRepository(
-            ApplicationDbContext context,
-            IPaymentGatewayClient paymentGatewayClient,
-            BookingService bookingService)
+        public PaymentRepository(ApplicationDbContext context, IPaymentGatewayClient paymentGatewayClient, BookingRepository bookingRepository)
         {
             _context = context;
             _paymentGatewayClient = paymentGatewayClient;
-            _bookingService = bookingService;
+            _bookingRepository = bookingRepository;
         }
 
         public async Task<CreatePaymentOrderResultDto> CreateOrderForPaymentAsync(payment? payment)
@@ -140,19 +137,22 @@ namespace ParkMitra_BE.Repositories
             booking bookingEntity,
             string razorpayPaymentId)
         {
-            // safe check - if the payment s already completed
+            // Already processed. Safe to call twice: the customer's browser and the Razorpay webhook can both arrive.
             if (payment.status == PaymentStatus.Paid)
             {
-                return new ApiResponseDto
-                {
-                    Success = true,
-                    Message = "Payment already processed."
-                };
+                return bookingEntity.status == BookingStatus.Confirmed
+                    ? new ApiResponseDto { Success = true, Message = "Payment already processed." }
+                    : new ApiResponseDto
+                    {
+                        Success = false,
+                        ErrorCode = "BOOKING_NOT_CONFIRMED",
+                        Message = "This booking could not be confirmed. Your payment will be refunded."
+                    };
             }
 
             // Re-check capacity — the slot/vehicle may have been taken by someone else
             // while this payment was in progress. Exclude this booking's own pending row.
-            var availability = await _bookingService.GetSpaceBookingAvailabilityAsync(
+            var availability = await _bookingRepository.GetAvailableSpacesForBookingAsync(
                 bookingEntity.space_id,
                 bookingEntity.booking_date!.Value,
                 bookingEntity.start_time!.Value,
@@ -167,15 +167,37 @@ namespace ParkMitra_BE.Repositories
 
             if (vehicleConflict || slotConflict)
             {
-                await _paymentGatewayClient.CreateRefundAsync(razorpayPaymentId);
+                // Someone else took the slot first. The customer gets everything back.
+                var refundResponse = await _paymentGatewayClient.CreateRefundAsync(razorpayPaymentId);
 
-                payment.status = PaymentStatus.Refunded;
                 payment.razorpay_payment_id = razorpayPaymentId;
-                payment.refund_amount = payment.total_payable;
-                payment.failure_reason = vehicleConflict
-                    ? "vehicle_conflict"
-                    : "slot_conflict";
                 payment.verified_at = DateTime.UtcNow;
+                payment.failure_reason = vehicleConflict ? "vehicle_conflict" : "slot_conflict";
+
+                if (refundResponse.IsSuccessStatusCode)
+                {
+                    payment.status = PaymentStatus.Refunded;
+                    payment.refund_amount = payment.total_payable;
+                }
+                else
+                {
+                    // Razorpay did not accept the refund: keep the payment as Paid and put the full amount in finance's queue.
+                    payment.status = PaymentStatus.Paid;
+
+                    if ((payment.total_payable ?? 0m) > 0m)
+                    {
+                        _context.booking_refunds.Add(new booking_refund
+                        {
+                            payment_id = payment.id,
+                            booking_id = bookingEntity.id,
+                            user_id = bookingEntity.user_id,
+                            refund_percent = 100,
+                            amount = payment.total_payable!.Value,
+                            status = RefundStatus.pending,
+                            requested_at = DateTime.UtcNow
+                        });
+                    }
+                }
 
                 bookingEntity.status = BookingStatus.Cancelled;
                 bookingEntity.updated_at = DateTime.UtcNow;
@@ -185,10 +207,8 @@ namespace ParkMitra_BE.Repositories
                 return new ApiResponseDto
                 {
                     Success = false,
-                    ErrorCode = vehicleConflict
-                        ? "VEHICLE_CONFLICT"
-                        : "SLOT_CONFLICT",
-                    Message = "This was booked by someone else. Refund initiated."
+                    ErrorCode = vehicleConflict ? "VEHICLE_CONFLICT" : "SLOT_CONFLICT",
+                    Message = "This was booked by someone else. Your payment will be refunded."
                 };
             }
 

@@ -8,5 +8,10 @@ namespace ParkMitra_BE.DTOs.Profile
         [MinLength(8)]
         [MaxLength(72)]
         public string NewPassword { get; set; } = string.Empty;
+
+        [Required]
+        [MinLength(8)]
+        [MaxLength(72)]
+        public string? CurrentPassword { get; set; }
     }
 }

@@ -1,6 +1,7 @@
 ﻿using ParkMitra_BE.DTOs.Auth;
 using ParkMitra_BE.Enums;
 using ParkMitra_BE.Infrastructure.Clients;
+using ParkMitra_BE.Repositories;
 using ParkMitra_BE.Services.Auth;
 using System.Text.Json;
 
@@ -13,19 +14,22 @@ namespace ParkMitra_BE.Services
         private readonly CurrentUserService _currentUserService;
         private readonly UserInitializationService _userInitializationService;
         private readonly IConfiguration _config;
+        private readonly ProfileRepository _profileRepo;
 
         public ThirdPartyAuthService(
             IAuthProviderClient supabaseAuthClient,
             ICodeVerifierStore verifierStore,
             CurrentUserService currentUserService,
             UserInitializationService userInitializationService,
-            IConfiguration config)
+            IConfiguration config,
+            ProfileRepository profileRepo)
         {
             _supabaseAuthClient = supabaseAuthClient;
             _verifierStore = verifierStore;
             _currentUserService = currentUserService;
             _userInitializationService = userInitializationService;
             _config = config;
+            _profileRepo = profileRepo;
         }
 
         private record OAuthStatePayload(string Verifier, string? RedirectTo);
@@ -93,6 +97,14 @@ namespace ParkMitra_BE.Services
                 identity.ProviderUserId,
                 identity.Email,
                 identity.FullName);
+
+            if (await _profileRepo.IsBlockedAsync(identity.UserId))
+                return new AuthenticationResponseDto
+                {
+                    Success = false,
+                    ErrorCode = "ACCOUNT_BLOCKED",
+                    Message = "Your account has been blocked. Please contact support."
+                };
 
             return new AuthenticationResponseDto
             {

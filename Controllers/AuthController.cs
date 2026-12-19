@@ -67,7 +67,18 @@ namespace ParkMitra_BE.Controllers
                 var user = await _currentUserService.GetCurrentUserAsync(accessToken);
 
                 if (user == null)
+                {
+                    var blockedMessage = await _authService.GetBlockedMessageAsync(accessToken);
+                    if (blockedMessage != null)
+                        return StatusCode(StatusCodes.Status403Forbidden, new ApiResponseDto
+                        {
+                            Success = false,
+                            ErrorCode = "ACCOUNT_BLOCKED",
+                            Message = blockedMessage
+                        });
+
                     return Unauthorized();
+                }
 
                 return Ok(user);
             }
@@ -99,6 +110,15 @@ namespace ParkMitra_BE.Controllers
 
                 if (currentUser == null)
                 {
+                    var blockedMessage = await _authService.GetBlockedMessageAsync(request.AccessToken);
+                    if (blockedMessage != null)
+                        return StatusCode(StatusCodes.Status403Forbidden, new ApiResponseDto
+                        {
+                            Success = false,
+                            ErrorCode = "ACCOUNT_BLOCKED",
+                            Message = blockedMessage
+                        });
+
                     return Unauthorized(new ApiResponseDto
                     {
                         Success = false,

@@ -5,6 +5,7 @@
         Upcoming,
         Active,
         Completed,
-        Cancelled
+        Cancelled,
+        Refunded
     }
 }

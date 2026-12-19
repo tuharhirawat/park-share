@@ -114,6 +114,9 @@ namespace ParkMitra_BE.Services
                 }
             }
 
+            if (!string.Equals(profile.current_status, "ACTIVE", StringComparison.OrdinalIgnoreCase))
+                return null;
+
             if (!string.Equals(
                     profile.email,
                     authEmail,
@@ -186,8 +189,8 @@ namespace ParkMitra_BE.Services
             };
         }
 
-        // Private Helper Method
-        private async Task<JsonElement?> LoadAuthenticatedUserAsync(string accessToken)
+        // Helper Method
+        public async Task<JsonElement?> LoadAuthenticatedUserAsync(string accessToken)
         {
             var response = await _supabaseAuthClient.GetAuthenticatedUserAsync(accessToken);
 

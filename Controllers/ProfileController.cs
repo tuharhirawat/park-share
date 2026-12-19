@@ -1,7 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using ParkMitra_BE.DTOs;
 using ParkMitra_BE.DTOs.Profile;
-using ParkMitra_BE.Models;
 using ParkMitra_BE.Services;
 
 namespace ParkMitra_BE.Controllers
@@ -19,26 +18,19 @@ namespace ParkMitra_BE.Controllers
             _currentUserService = currentUserService;
         }
 
-        [HttpGet]
-        public async Task<IActionResult> GetProfiles()
+        [HttpGet("{userId:guid}")]
+        public async Task<IActionResult> GetProfileByUserId(Guid userId)
         {
-            var profiles = await _profileService.GetProfilesAsync();
+            var accessToken = Request.Cookies["access_token"];
+            if (string.IsNullOrEmpty(accessToken)) return Unauthorized();
 
-            if (profiles == null)
-                return NotFound();
+            var currentUser = await _currentUserService.GetCurrentUserAsync(accessToken);
+            if (currentUser == null) return Unauthorized();
 
-            return Ok(profiles);
-        }
+            if (currentUser.UserId != userId) return NotFound();
 
-        [HttpGet("{userId}")]
-        public async Task<IActionResult> GetProfile(Guid userId)
-        {
             var profile = await _profileService.GetByUserIdAsync(userId);
-
-            if (profile == null)
-                return NotFound();
-
-            return Ok(profile);
+            return profile == null ? NotFound() : Ok(profile);
         }
 
         [HttpPut]
@@ -117,18 +109,17 @@ namespace ParkMitra_BE.Controllers
                 return Unauthorized();
 
             var currentUser = await _currentUserService.GetCurrentUserAsync(accessToken);
-
+            
             if (currentUser == null)
                 return Unauthorized();
 
             var result = await _profileService.UpdatePasswordAsync(
-                    accessToken,
-                    request.NewPassword);
+                currentUser.UserId, accessToken, 
+                currentUser.HasEmailProvider, 
+                request.CurrentPassword, 
+                request.NewPassword);
 
-            if (!result.Success)
-                return BadRequest(result);
-
-            return Ok(result);
+            return result.Success ? Ok(result) : BadRequest(result);
         }
     }
 }

@@ -3,6 +3,7 @@ using ParkMitra_BE.Data;
 using ParkMitra_BE.DTOs.Auth;
 using ParkMitra_BE.DTOs.Auth.EmailAuth;
 using ParkMitra_BE.Infrastructure.Clients;
+using ParkMitra_BE.Repositories;
 using System.Text.Json;
 
 namespace ParkMitra_BE.Services
@@ -17,15 +18,18 @@ namespace ParkMitra_BE.Services
         private readonly IAuthProviderClient _supabaseAuthClient;
         private readonly ApplicationDbContext _context;
         private readonly CurrentUserService _currentUserService;
+        private readonly ProfileRepository _profileRepo;
 
         public AuthService(
             IAuthProviderClient supabaseAuthClient,
             ApplicationDbContext context,
-            CurrentUserService currentUserService)
+            CurrentUserService currentUserService,
+            ProfileRepository profileRepository)
         {
             _supabaseAuthClient = supabaseAuthClient;
             _context = context;
             _currentUserService = currentUserService;
+            _profileRepo = profileRepository;
         }
 
         public async Task<SignupResponseDto> SignupAsync(SignupRequestDto request)
@@ -72,15 +76,23 @@ namespace ParkMitra_BE.Services
             };
 
             var response = await _supabaseAuthClient.RegisterAuthUserAsync(signupRequest);
-            
             var responseContent = await response.Content.ReadAsStringAsync();
-            
+
             if (!response.IsSuccessStatusCode)
             {
-                return new SignupResponseDto
-                {
-                    Success = false,
-                    Message = responseContent
+                string message;
+
+                if (responseContent.Contains("already registered", StringComparison.OrdinalIgnoreCase))
+                    message = "An account already exists with this email or mobile number.";
+                else if (responseContent.Contains("password", StringComparison.OrdinalIgnoreCase))
+                    message = "Please choose a stronger password.";
+                else
+                    message = "Unable to create your account. Please try again.";
+
+                return new SignupResponseDto 
+                { 
+                    Success = false, 
+                    Message = message 
                 };
             }
 
@@ -146,21 +158,20 @@ namespace ParkMitra_BE.Services
 
             if (currentUser == null)
             {
+                var blockedMessage = await GetBlockedMessageAsync(accessToken);
+
+                if (blockedMessage != null)
+                    return new AuthenticationResponseDto
+                    {
+                        Success = false,
+                        ErrorCode = "ACCOUNT_BLOCKED",
+                        Message = blockedMessage
+                    };
+
                 return new AuthenticationResponseDto
                 {
                     Success = false,
                     Message = "Unable to initialize your account. Please try again."
-                };
-            }
-
-            // TODO(USER-SIDE): Block suspended users across the customer app (login, refresh, every
-            // request). For now this only stops new password logins.
-            if (string.Equals(currentUser.CurrentStatus, "BLOCKED", StringComparison.OrdinalIgnoreCase))
-            {
-                return new AuthenticationResponseDto
-                {
-                    Success = false,
-                    Message = "Your account has been suspended. Please contact support."
                 };
             }
 
@@ -182,6 +193,15 @@ namespace ParkMitra_BE.Services
             p.is_adult = true;
             p.updated_at = DateTime.UtcNow;
             await _context.SaveChangesAsync();
+        }
+
+        public async Task<string?> GetBlockedMessageAsync(string accessToken)
+        {
+            var user = await _currentUserService.LoadAuthenticatedUserAsync(accessToken);
+            if (user == null) return null;
+
+            var userId = Guid.Parse(user.Value.GetProperty("id").GetString()!);
+            return await _profileRepo.IsBlockedAsync(userId) ? "Your account has been blocked. Please contact support." : null;
         }
     }
 }
