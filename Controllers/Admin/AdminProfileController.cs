@@ -10,7 +10,7 @@ namespace ParkMitra_BE.Controllers.Admin
     [Route("api/admin/settings/profile")]
     [AdminAuthorize(UserRoles.Admin, UserRoles.Operations, UserRoles.FieldOfficer, UserRoles.Finance, UserRoles.Moderator, UserRoles.Support)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public class AdminProfileController : ControllerBase
+    public class AdminProfileController : AdminApiController
     {
         private readonly AdminProfileService _service;
         private readonly CookieService _cookieService;
@@ -45,12 +45,6 @@ namespace ParkMitra_BE.Controllers.Admin
 
             var (error, message) = await _service.ChangePasswordAsync(HttpContext.GetAdmin().UserId, token, body.CurrentPassword, body.NewPassword);
             return error == null ? Ok(new { success = true }) : Fail(error, message!);
-        }
-
-        private IActionResult Fail(string error, string message)
-        {
-            var body = new { success = false, error, message };
-            return error == "USER_NOT_FOUND" ? NotFound(body) : BadRequest(body);
         }
     }
 }

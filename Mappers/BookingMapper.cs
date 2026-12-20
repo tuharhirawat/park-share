@@ -1,8 +1,8 @@
-using Microsoft.EntityFrameworkCore;
-using ParkMitra_BE.DTOs.Booking;
+﻿using ParkMitra_BE.DTOs.Booking;
 using ParkMitra_BE.DTOs.Booking.Admin;
 using ParkMitra_BE.DTOs.Payment;
 using ParkMitra_BE.Enums;
+using ParkMitra_BE.Helpers;
 using ParkMitra_BE.Models;
 
 namespace ParkMitra_BE.Mappers
@@ -92,6 +92,12 @@ namespace ParkMitra_BE.Mappers
             };
 
             return (newBooking, newPayment);
+        }
+
+        public static ComputedBookingStatus ToAdminStatus(booking b, bool refundPaidBack)
+        {
+            var status = BookingStatusCalculator.Compute(b, b.space?.timezone);
+            return status == ComputedBookingStatus.Cancelled && refundPaidBack ? ComputedBookingStatus.Refunded : status;
         }
     }
 }

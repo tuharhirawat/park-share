@@ -60,6 +60,9 @@ public class Program
         builder.Services.AddScoped<AdminSettingsService>();
         builder.Services.AddScoped<AdminTeamService>();
         builder.Services.AddScoped<AdminProfileService>();
+        builder.Services.AddScoped<AdminRevenueService>();
+        builder.Services.AddScoped<AdminPayoutService>();
+        builder.Services.AddScoped<AdminRefundService>();
 
         // Repositories (shared database logic)
         builder.Services.AddScoped<BookingRepository>();

@@ -1,4 +1,8 @@
-﻿namespace ParkMitra_BE.DTOs.Booking.Admin;
+﻿using ParkMitra_BE.Enums;
+using ParkMitra_BE.Helpers;
+using System.Text.Json.Serialization;
+
+namespace ParkMitra_BE.DTOs.Booking.Admin;
 
 public class AdminUserBookingDto
 {
@@ -10,7 +14,9 @@ public class AdminUserBookingDto
     public TimeOnly? StartTime { get; set; }
     public TimeOnly? EndTime { get; set; }
     public decimal TotalAmount { get; set; }
-    public string Status { get; set; } = string.Empty;
+
+    [JsonConverter(typeof(LowerCaseEnumConverter))]
+    public ComputedBookingStatus Status { get; set; }
 }
 
 public class AdminUserSpotDto
@@ -45,13 +51,16 @@ public class AdminBookingCountsDto
     public int Active { get; set; }
     public int Completed { get; set; }
     public int Cancelled { get; set; }
+    public int Refunded { get; set; }
 }
 
 public class AdminBookingListItemDto
 {
     public Guid Id { get; set; }
     public string Reference { get; set; } = string.Empty;
-    public string Status { get; set; } = string.Empty;
+
+    [JsonConverter(typeof(LowerCaseEnumConverter))]
+    public ComputedBookingStatus Status { get; set; }
     public DateOnly? BookingDate { get; set; }        
     public TimeOnly? StartTime { get; set; }
     public TimeOnly? EndTime { get; set; }
@@ -98,6 +107,8 @@ public class AdminBookingDetailDto : AdminBookingListItemDto
     public string? CancelledByName { get; set; }
     public bool IsCancelledByAdmin { get; set; }
     public string? CancellationReason { get; set; }
+    public decimal? RefundAmount { get; set; }
+    public RefundStatus? RefundStatus { get; set; }
     public List<AdminBookingPaymentDto> Payments { get; set; } = new();
 }
 

@@ -10,7 +10,7 @@ namespace ParkMitra_BE.Controllers.Admin
     [Route("api/admin/settings")]
     [AdminAuthorize(UserRoles.Admin, UserRoles.Finance)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public class AdminSettingsController : ControllerBase
+    public class AdminSettingsController : AdminApiController
     {
         private readonly AdminSettingsService _service;
 
@@ -55,11 +55,5 @@ namespace ParkMitra_BE.Controllers.Admin
         [HttpGet("locations/cities")]
         public async Task<IActionResult> GetCities([FromQuery] string? state) => 
             Ok(await _service.GetCitiesAsync(state));
-
-        private IActionResult Fail(string error, string message)
-        {
-            var body = new { success = false, error, message };
-            return error == "PRICING_NOT_CONFIGURED" ? Conflict(body) : BadRequest(body);
-        }
     }
 }

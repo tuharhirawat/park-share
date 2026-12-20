@@ -14,18 +14,18 @@ namespace ParkMitra_BE.Services
     public class AdminBookingService
     {
         private readonly ApplicationDbContext _context;
-        private readonly PricingService _pricingService;
+        private readonly PricingSettingsRepository _pricingSettings;
         private readonly BookingRepository _bookingRepository;
         private readonly string _paymentGateway;
 
         public AdminBookingService(
             ApplicationDbContext context,
-            PricingService pricingService,
+            PricingSettingsRepository pricingSettings,
             BookingRepository bookingRepository,
             IConfiguration configuration)
         {
             _context = context;
-            _pricingService = pricingService;
+            _pricingSettings = pricingSettings;
             _bookingRepository = bookingRepository;
             _paymentGateway = configuration["PaymentGateway:Name"]
                 ?? throw new InvalidOperationException("PaymentGateway Name is not configured.");
@@ -56,6 +56,8 @@ namespace ParkMitra_BE.Services
                 .Take(AdminPaging.PageSize)
                 .ToListAsync();
 
+            var refundedIds = await GetFullyRefundedBookingIdsAsync(userId);
+
             return new AdminPagedDto<AdminUserBookingDto>
             {
                 Data = items.Select(b => new AdminUserBookingDto
@@ -68,7 +70,7 @@ namespace ParkMitra_BE.Services
                     StartTime = b.start_time,
                     EndTime = b.end_time,
                     TotalAmount = b.total_price,
-                    Status = BookingStatusCalculator.Compute(b, b.space?.timezone).ToString().ToLowerInvariant()
+                    Status = BookingMapper.ToAdminStatus(b, refundedIds.Contains(b.id))
                 }).ToList(),
                 Page = page,
                 Limit = AdminPaging.PageSize,
@@ -129,8 +131,10 @@ namespace ParkMitra_BE.Services
                 .Include(b => b.slot)
                 .ToListAsync();
 
+            var refundedIds = await GetFullyRefundedBookingIdsAsync();
+
             var rows = entities
-                .Select(b => new BookingRow(b, BookingStatusCalculator.Compute(b, b.space?.timezone)))
+                .Select(b => new BookingRow(b, BookingMapper.ToAdminStatus(b, refundedIds.Contains(b.id))))
                 .ToList();
 
             var counts = new AdminBookingCountsDto
@@ -139,7 +143,8 @@ namespace ParkMitra_BE.Services
                 Upcoming = rows.Count(r => r.Status == ComputedBookingStatus.Upcoming),
                 Active = rows.Count(r => r.Status == ComputedBookingStatus.Active),
                 Completed = rows.Count(r => r.Status == ComputedBookingStatus.Completed),
-                Cancelled = rows.Count(r => r.Status == ComputedBookingStatus.Cancelled)
+                Cancelled = rows.Count(r => r.Status == ComputedBookingStatus.Cancelled),
+                Refunded = rows.Count(r => r.Status == ComputedBookingStatus.Refunded)
             };
 
             IEnumerable<BookingRow> filtered = rows;
@@ -174,7 +179,10 @@ namespace ParkMitra_BE.Services
 
             if (b == null) return null;
 
-            var dto = BookingMapper.MapBooking<AdminBookingDetailDto>(b, BookingStatusCalculator.Compute(b, b.space?.timezone));
+            var refunds = await _context.booking_refunds.AsNoTracking().Where(r => r.booking_id == id).ToListAsync();
+            var refundPaidBack = refunds.Count > 0 && refunds.All(r => r.status == RefundStatus.refunded);
+
+            var dto = BookingMapper.MapBooking<AdminBookingDetailDto>(b, BookingMapper.ToAdminStatus(b, refundPaidBack));
 
             dto.DriverEmail = b.user?.email;
             dto.SpaceAddress = b.space_address;
@@ -208,6 +216,12 @@ namespace ParkMitra_BE.Services
                     .Where(p => p.user_id == b.cancelled_by.Value)
                     .Select(p => p.full_name)
                     .FirstOrDefaultAsync();
+            }
+
+            if (refunds.Count > 0)
+            {
+                dto.RefundAmount = refunds.Sum(r => r.amount);
+                dto.RefundStatus = refunds.Any(r => r.status == RefundStatus.pending) ? RefundStatus.pending : RefundStatus.refunded;
             }
 
             return dto;
@@ -335,7 +349,8 @@ namespace ParkMitra_BE.Services
             if (endTime <= startTime) return ("INVALID_DURATION", "End time must be after start time.", null);
 
             var minutes = (int)(endTime.ToTimeSpan() - startTime.ToTimeSpan()).TotalMinutes;
-            var pricing = await _pricingService.CalculateAsync(_pricingService.CalculateBasePrice(space, date, minutes, isFullDay));
+            var rates = await _pricingSettings.GetCurrentAsync() ?? throw new InvalidDataException("pricing is not configured. Please add the details ");
+            var pricing = PricingCalculator.Calculate(rates, PricingCalculator.CalculateBasePrice(space, date, minutes, isFullDay));
 
             return (null, null, new AdminPricePreviewDto
             {
@@ -393,8 +408,8 @@ namespace ParkMitra_BE.Services
             if (availability.BookedSlotIds.Contains(dto.SlotId.Value))
                 return ("SLOT_CONFLICT", "This slot was just booked. Please choose another.", null);
 
-            var pricing = await _pricingService.CalculateAsync(
-                _pricingService.CalculateBasePrice(space, dto.BookingDate, minutes, dto.IsFullDay));
+            var rates = await _pricingSettings.GetCurrentAsync() ?? throw new InvalidDataException("pricing is not configured. Please add the details ");
+            var pricing = PricingCalculator.Calculate(rates, PricingCalculator.CalculateBasePrice(space, dto.BookingDate, minutes, dto.IsFullDay));
 
             var (newBooking, newPayment) = BookingMapper.MapCreateBooking(
                 dto.UserId,
@@ -428,7 +443,7 @@ namespace ParkMitra_BE.Services
         }
 
         public async Task<(string? Error, string? Message, AdminCancelBookingResultDto? Result)> CancelBookingAsync(
-            Guid adminUserId, Guid bookingId, string? reason)
+            Guid adminUserId, Guid bookingId, string? reason, bool fullRefund)
         {
             reason = reason?.Trim();
             if (string.IsNullOrWhiteSpace(reason) || reason.Length < 10)
@@ -444,24 +459,29 @@ namespace ParkMitra_BE.Services
                 (computed != ComputedBookingStatus.Upcoming && computed != ComputedBookingStatus.Active))
                 return ("BOOKING_NOT_CANCELLABLE", "Only upcoming or in-progress bookings can be cancelled.", null);
 
-            var now = DateTime.UtcNow;
-            b.status = BookingStatus.Cancelled;
-            b.updated_at = now;
-            b.cancelled_at = now;
-            b.cancelled_by = adminUserId;
-            b.is_cancelled_by_admin = true;
-            b.cancellation_reason = reason;
+            var paid = await _bookingRepository.GetPaidPaymentsForBookingAsync(b.id);
+            var percent = fullRefund ? 100 : RefundPolicy.Percent(RefundPolicy.HoursBeforeStart(b, b.space?.timezone));
 
-            await _context.SaveChangesAsync();
+            decimal refund;
+            
+            try
+            {
+                refund = await _bookingRepository.CancelBookingAsync(b, paid, percent, adminUserId, byAdmin: true, reason: reason);
+            }
+            catch (DbUpdateException ex) when (DbErrors.IsUniqueViolation(ex))
+            {
+                return ("BOOKING_NOT_CANCELLABLE", "This booking was already cancelled.", null);
+            }
 
-            // TODO(REFUND): refunds are not processed yet. When refund rules exist, call the payment gateway
-            // refund here and fill payment.refund_amount.
             return (null, null, new AdminCancelBookingResultDto
             {
                 BookingId = b.id,
-                Status = "cancelled",
-                RefundStatus = "not_processed",
-                Message = "Booking cancelled. No refund has been processed."
+                RefundPercent = percent,
+                RefundAmount = refund,
+                RefundStatus = refund > 0 ? RefundStatus.pending : null,
+                Message = refund > 0
+                    ? $"Booking cancelled. A refund of ₹{refund:0.##} is waiting to be processed."
+                    : "Booking cancelled. No refund is due."
             });
         }
 
@@ -551,7 +571,8 @@ namespace ParkMitra_BE.Services
             ComputedBookingStatus.Active => 0,
             ComputedBookingStatus.Upcoming => 1,
             ComputedBookingStatus.Completed => 2,
-            _ => 3
+            ComputedBookingStatus.Cancelled => 3,
+            _ => 4                                  
         };
 
         private static (string Prefix, int Number) SlotKey(string? label)
@@ -560,6 +581,20 @@ namespace ParkMitra_BE.Services
             var i = label.Length;
             while (i > 0 && char.IsDigit(label[i - 1])) i--;
             return (label[..i].ToUpperInvariant(), int.TryParse(label[i..], out var n) ? n : 0);
+        }
+
+        private async Task<HashSet<Guid>> GetFullyRefundedBookingIdsAsync(Guid? customerId = null)
+        {
+            var refunds = _context.booking_refunds.AsNoTracking().AsQueryable();
+            if (customerId.HasValue) refunds = refunds.Where(r => r.user_id == customerId.Value);
+
+            var stillPending = refunds.Where(r => r.status == RefundStatus.pending).Select(r => r.booking_id);
+
+            var ids = await refunds
+                .Where(r => r.status == RefundStatus.refunded && !stillPending.Contains(r.booking_id))
+                .Select(r => r.booking_id).Distinct().ToListAsync();
+
+            return ids.ToHashSet();
         }
     }
 }

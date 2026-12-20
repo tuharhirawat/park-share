@@ -3,7 +3,7 @@ using ParkMitra_BE.Data;
 using ParkMitra_BE.DTOs.Dashboard.Admin;
 using ParkMitra_BE.Enums;
 using ParkMitra_BE.Helpers;
-using ParkMitra_BE.Models;
+using ParkMitra_BE.Repositories;
 using System.Globalization;
 
 namespace ParkMitra_BE.Services;
@@ -15,10 +15,12 @@ public class AdminDashboardService
     private static readonly TimeZoneInfo Ist = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
 
     private readonly ApplicationDbContext _context;
+    private readonly RevenueRepository _revenue;
 
-    public AdminDashboardService(ApplicationDbContext context)
+    public AdminDashboardService(ApplicationDbContext context, RevenueRepository revenue)
     {
         _context = context;
+        _revenue = revenue;
     }
 
     public async Task<(string? Error, string? Message, AdminDashboardDto? Dashboard)> GetDashboardAsync(string role, string? month)
@@ -64,26 +66,10 @@ public class AdminDashboardService
         var end = ToUtc(monthStartIst.AddMonths(1));
         var previousStart = ToUtc(monthStartIst.AddMonths(-1));
 
-        IQueryable<payment> Paid(DateTime from, DateTime to) =>
-            _context.payments.AsNoTracking()
-                .Where(p => p.status == PaymentStatus.Paid && p.verified_at >= from && p.verified_at < to);
+        var totals = await _revenue.GetTotalsAsync(start, end);        // same numbers as Revenue & Payouts
+        var previous = await _revenue.GetTotalsAsync(previousStart, start);
 
-        var totals = await Paid(start, end)
-            .GroupBy(_ => 1)
-            .Select(g => new
-            {
-                Gbv = g.Sum(p => (decimal?)p.total_payable) ?? 0m,
-                Commission = g.Sum(p => (decimal?)p.host_commission) ?? 0m,
-                Fee = g.Sum(p => (decimal?)p.platform_fee) ?? 0m,
-                Gst = g.Sum(p => (decimal?)p.gst_amount) ?? 0m,
-                Payout = g.Sum(p => (decimal?)p.host_payout) ?? 0m,
-                Bookings = g.Count(p => p.payment_type == "booking") 
-            })
-            .FirstOrDefaultAsync();
-
-        var previousGbv = await Paid(previousStart, start).SumAsync(p => (decimal?)p.total_payable) ?? 0m;
-
-        var cities = await Paid(start, end)
+        var cities = await _revenue.PaidPayments(start, end)
             .Join(_context.bookings, p => p.booking_id, b => b.id,
                 (p, b) => new { b.space_city, p.payment_type, p.total_payable })
             .GroupBy(x => x.space_city)
@@ -97,18 +83,16 @@ public class AdminDashboardService
             .Take(5)
             .ToListAsync();
 
-        var gbv = totals?.Gbv ?? 0m;
-
         return new AdminDashboardRevenueDto
         {
-            Gbv = gbv,
-            PreviousMonthGbv = previousGbv,
-            GbvGrowthPercent = previousGbv > 0 ? Math.Round((gbv - previousGbv) / previousGbv * 100m, 1) : null,
-            PlatformCommission = totals?.Commission ?? 0m,
-            ServiceFee = totals?.Fee ?? 0m,
-            Gst = totals?.Gst ?? 0m,
-            HostPayouts = totals?.Payout ?? 0m,
-            BookingsCount = totals?.Bookings ?? 0,
+            Gbv = totals.Gbv,
+            PreviousMonthGbv = previous.Gbv,
+            GbvGrowthPercent = previous.Gbv > 0 ? Math.Round((totals.Gbv - previous.Gbv) / previous.Gbv * 100m, 1) : null,
+            PlatformCommission = totals.Commission,
+            ServiceFee = totals.ServiceFee,
+            Gst = totals.Gst,
+            HostPayouts = totals.HostPayouts,
+            BookingsCount = totals.Bookings,
             TopCities = cities.Select(c => new AdminDashboardCityDto { City = c.City, Bookings = c.Bookings, Gbv = c.Gbv }).ToList()
         };
     }

@@ -90,7 +90,7 @@ namespace ParkMitra_BE.Controllers.Admin
         public async Task<IActionResult> CancelBooking(Guid id, [FromBody] AdminCancelBookingRequestDto body)
         {
             var admin = HttpContext.GetAdmin();
-            var (error, message, result) = await _adminBookingService.CancelBookingAsync(admin.UserId, id, body.Reason);
+            var (error, message, result) = await _adminBookingService.CancelBookingAsync(admin.UserId, id, body.Reason, body.FullRefund);
             return error == null ? Ok(result) : Fail(error, message!);
         }
 

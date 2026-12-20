@@ -1,4 +1,6 @@
-﻿namespace ParkMitra_BE.DTOs.Booking.Admin;
+﻿using ParkMitra_BE.Enums;
+
+namespace ParkMitra_BE.DTOs.Booking.Admin;
 
 public class AdminCreateBookingRequestDto
 {
@@ -15,13 +17,16 @@ public class AdminCreateBookingRequestDto
 public class AdminCancelBookingRequestDto
 {
     public string? Reason { get; set; }
+    public bool FullRefund { get; set; }
 }
 
 public class AdminCancelBookingResultDto
 {
     public Guid BookingId { get; set; }
     public string Status { get; set; } = "cancelled";
-    public string RefundStatus { get; set; } = "not_processed";
+    public int RefundPercent { get; set; }
+    public decimal RefundAmount { get; set; }
+    public RefundStatus? RefundStatus { get; set; }
     public string Message { get; set; } = string.Empty;
 }
 

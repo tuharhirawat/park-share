@@ -73,6 +73,8 @@ public partial class ApplicationDbContext : DbContext
 
     public virtual DbSet<booking_refund> booking_refunds { get; set; }
 
+    public virtual DbSet<host_payout_account_view> host_payout_account_views { get; set; }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder
@@ -740,6 +742,28 @@ public partial class ApplicationDbContext : DbContext
                 .HasForeignKey(e => e.booking_id)
                 .OnDelete(DeleteBehavior.NoAction)
                 .HasConstraintName("booking_refunds_booking_id_fkey");
+        });
+
+        modelBuilder.Entity<host_payout_account_view>(entity =>
+        {
+            entity.ToTable("host_payout_account_views");
+
+            entity.HasKey(e => e.id)
+                .HasName("host_payout_account_views_pkey");
+
+            entity.Property(e => e.id)
+                .UseIdentityAlwaysColumn();
+            entity.Property(e => e.host_id)
+                .IsRequired();
+            entity.Property(e => e.viewed_by)
+                .IsRequired();
+            entity.Property(e => e.settlement_id);
+            entity.Property(e => e.viewed_at)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp with time zone");
+            entity.HasIndex(e => new { e.host_id, e.viewed_at })
+                .HasDatabaseName("ix_hpav_host")
+                .IsDescending(false, true);
         });
 
         OnModelCreatingPartial(modelBuilder);

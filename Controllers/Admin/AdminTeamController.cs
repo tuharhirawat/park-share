@@ -1,5 +1,4 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using ParkMitra_BE.DTOs.Admin;
 using ParkMitra_BE.DTOs.Settings.Admin;
 using ParkMitra_BE.Enums;
 using ParkMitra_BE.Filters;
@@ -11,7 +10,7 @@ namespace ParkMitra_BE.Controllers.Admin
     [Route("api/admin/settings/team")]
     [AdminAuthorize(UserRoles.Admin)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-    public class AdminTeamController : ControllerBase
+    public class AdminTeamController : AdminApiController
     {
         private readonly AdminTeamService _service;
 
@@ -41,18 +40,5 @@ namespace ParkMitra_BE.Controllers.Admin
 
         private bool IsSuperAdmin() =>
             HttpContext.GetAdmin().Role.Equals(UserRoles.SuperAdmin.ToString(), StringComparison.OrdinalIgnoreCase);
-
-        private IActionResult Fail(string error, string message)
-        {
-            var body = new { success = false, error, message };
-
-            return error switch
-            {
-                "USER_NOT_FOUND" => NotFound(body),
-                "FORBIDDEN_ROLE" or "SUPER_ADMIN_PROTECTED" or "CANNOT_CHANGE_OWN_ROLE" => StatusCode(StatusCodes.Status403Forbidden, body),
-                "USER_BLOCKED" => Conflict(body),
-                _ => BadRequest(body)
-            };
-        }
     }
 }
