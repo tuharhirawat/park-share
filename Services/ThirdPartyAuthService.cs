@@ -34,13 +34,16 @@ namespace ParkMitra_BE.Services
 
         private record OAuthStatePayload(string Verifier, string? RedirectTo);
 
+        private record AdminOAuthStatePayload(string Verifier, string Provider, string? RedirectTo);
+
         // Only allow same-origin relative paths — never trust an absolute/external URL here.
         // Blocks open-redirect attempts like redirectTo=https://evil.com or //evil.com.
         private static bool IsSafeRedirect(string? redirectTo)
         {
             if (string.IsNullOrWhiteSpace(redirectTo)) return false;
             if (!redirectTo.StartsWith('/')) return false;
-            if (redirectTo.StartsWith("//")) return false; // protocol-relative URL trick
+            if (redirectTo.StartsWith("//")) return false;                                  
+            if (redirectTo.Contains('\\') || redirectTo.Any(char.IsControl)) return false;
             return Uri.TryCreate(redirectTo, UriKind.Relative, out _);
         }
 
@@ -59,6 +62,32 @@ namespace ParkMitra_BE.Services
             _verifierStore.Save(state, payload);
 
             var redirectUri = $"{callbackBaseUrl}?state={state}&provider={provider}";
+            var authorizeUrl = _supabaseAuthClient.BuildAuthorizeUrl(provider, challenge, redirectUri);
+            return (true, authorizeUrl, null);
+        }
+
+        public (bool Success, string? RedirectUrl, string? Message) BuildAdminLoginRedirect( 
+            string provider, string callbackBaseUrl, string? redirectTo)
+        {
+            var allowedProviders = _config
+                .GetSection("OAuth:AdminAllowedProviders")
+                .Get<string[]>() ?? Array.Empty<string>();
+
+            if (!allowedProviders.Contains(provider, StringComparer.OrdinalIgnoreCase))
+                return (false, null, "Unsupported provider.");
+
+            var state = Guid.NewGuid().ToString("N");
+            var (verifier, challenge) = Pkce.Generate();
+
+            var safeRedirect = IsSafeRedirect(redirectTo) ? redirectTo : null;
+            var payload = JsonSerializer.Serialize(
+                new AdminOAuthStatePayload(verifier, provider, safeRedirect));
+            _verifierStore.Save(state, payload);
+
+            var redirectUri =
+                $"{callbackBaseUrl}?state={Uri.EscapeDataString(state)}" +
+                $"&provider={Uri.EscapeDataString(provider)}";
+
             var authorizeUrl = _supabaseAuthClient.BuildAuthorizeUrl(provider, challenge, redirectUri);
             return (true, authorizeUrl, null);
         }
@@ -115,5 +144,43 @@ namespace ParkMitra_BE.Services
                 RedirectTo = payload.RedirectTo
             };
         }
+
+        public async Task<(string? AccessToken, int ExpiresIn, string? RedirectTo, string? Message)> ExchangeAdminCodeAsync(
+            string? code, string? state, string? provider)
+        {
+            const string failed = "Google sign-in failed. Please try again.";
+
+            if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(state) || string.IsNullOrWhiteSpace(provider))
+                return (null, 0, null, failed);
+
+            var stored = _verifierStore.Consume(state);
+            var payload = stored == null ? null : JsonSerializer.Deserialize<AdminOAuthStatePayload>(stored);
+
+            if (payload == null || !string.Equals(payload.Provider, provider, StringComparison.OrdinalIgnoreCase))
+                return (null, 0, null, "Invalid or expired login attempt.");
+
+            var response = await _supabaseAuthClient.ExchangeOAuthCodeAsync(code, payload.Verifier);
+            if (!response.IsSuccessStatusCode) return (null, 0, null, failed);
+
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var accessToken = document.RootElement.GetProperty("access_token").GetString();
+            var expiresIn = document.RootElement.GetProperty("expires_in").GetInt32();
+
+            return string.IsNullOrWhiteSpace(accessToken)
+                ? (null, 0, null, "Unable to create login session.")
+                : (accessToken, expiresIn, payload.RedirectTo, null);
+        }
+
+        private const string AdminErrorPrefix = "admin-error:";
+
+        public string SaveAdminError(string message)
+        {
+            var key = Guid.NewGuid().ToString("N");
+            _verifierStore.Save(AdminErrorPrefix + key, message);
+            return key;
+        }
+
+        public string? ConsumeAdminError(string key) =>
+            _verifierStore.Consume(AdminErrorPrefix + key);            
     }
 }

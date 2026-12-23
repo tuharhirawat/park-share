@@ -12,20 +12,30 @@ public class AdminAuthController : ControllerBase
     private readonly AuthService _authService;
     private readonly CookieService _cookieService;
     private readonly AdminAuthorizationService _adminAuthorizationService;
+    private readonly IConfiguration _configuration;
 
     public AdminAuthController(
         AuthService authService,
         CookieService cookieService,
-        AdminAuthorizationService adminAuthorizationService)
+        AdminAuthorizationService adminAuthorizationService,
+        IConfiguration configuration)
     {
         _authService = authService;
         _cookieService = cookieService;
         _adminAuthorizationService = adminAuthorizationService;
+        _configuration = configuration;
     }
 
     [HttpPost("Login")]
     public async Task<IActionResult> Login(LoginRequestDto request)
     {
+        if (!_configuration.GetValue<bool>("LoginMethods:Admin:EmailLoginEnabled"))
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                success = false,
+                message = "Email sign-in is turned off. Please continue with any other method."
+            });
+
         var result = await _authService.LoginAsync(request);
         if (!result.Success)
             return BadRequest(result);
